@@ -840,9 +840,22 @@
       </div>
 
       {% if applications %}
+        <div id="bulkBar" style="display:none; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 14px; margin-bottom:10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px;">
+          <span style="font-size:0.86rem; font-weight:600; color:#1e3a8a;"><span id="bulkCount">0</span> candidate(s) selected</span>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <form id="bulkDeleteForm" method="post" action="/dashboard/bulk-delete" style="margin:0;"
+                  onsubmit="return confirm('Delete all selected candidate records and associated files? Activity logs will be preserved.');">
+              <input type="hidden" name="reviewer" value="{{ approver_allowlist[0] if approver_allowlist else '' }}" />
+              <div id="bulkHiddenInputs"></div>
+              <button type="submit" class="btn btn-danger btn-sm">Delete Selected</button>
+            </form>
+            <button type="button" id="bulkClearBtn" class="btn btn-sec btn-sm">Clear Selection</button>
+          </div>
+        </div>
         <table>
           <thead>
             <tr>
+              <th style="width:32px; text-align:center;"><input type="checkbox" id="selectAllCands" aria-label="Select all candidates" /></th>
               <th>Candidate</th>
               <th>Job Role</th>
               <th>Experience</th>
@@ -857,6 +870,7 @@
           <tbody>
             {% for a in applications %}
               <tr>
+                <td style="text-align:center; vertical-align:middle;"><input type="checkbox" class="cand-chk" value="{{ a.id }}" aria-label="Select {{ a.candidate_name }}" /></td>
                 <td>
                   <a class="link" href="/dashboard/{{ a.id }}">{{ a.candidate_name }}</a><br />
                   <small style="color:var(--muted);">{{ a.email }}</small><br />
@@ -916,9 +930,50 @@
   {% if not detail %}
   <script>
     (function () {
+      var selectAll = document.getElementById("selectAllCands");
+      var bulkBar = document.getElementById("bulkBar");
+      var bulkCount = document.getElementById("bulkCount");
+      var bulkHidden = document.getElementById("bulkHiddenInputs");
+      var bulkClear = document.getElementById("bulkClearBtn");
+      function syncBulkSelection() {
+        var boxes = Array.prototype.slice.call(document.querySelectorAll(".cand-chk"));
+        var checked = boxes.filter(function (b) { return b.checked; });
+        if (bulkCount) bulkCount.textContent = String(checked.length);
+        if (bulkBar) bulkBar.style.display = checked.length > 0 ? "flex" : "none";
+        if (bulkHidden) {
+          bulkHidden.innerHTML = "";
+          checked.forEach(function (b) {
+            var inp = document.createElement("input");
+            inp.type = "hidden"; inp.name = "app_ids"; inp.value = b.value;
+            bulkHidden.appendChild(inp);
+          });
+        }
+        if (selectAll && boxes.length > 0) {
+          selectAll.checked = checked.length === boxes.length;
+          selectAll.indeterminate = checked.length > 0 && checked.length < boxes.length;
+        }
+      }
+      if (selectAll) {
+        selectAll.addEventListener("change", function () {
+          document.querySelectorAll(".cand-chk").forEach(function (b) { b.checked = selectAll.checked; });
+          syncBulkSelection();
+        });
+      }
+      document.querySelectorAll(".cand-chk").forEach(function (b) {
+        b.addEventListener("change", syncBulkSelection);
+      });
+      if (bulkClear) {
+        bulkClear.addEventListener("click", function () {
+          document.querySelectorAll(".cand-chk").forEach(function (b) { b.checked = false; });
+          if (selectAll) { selectAll.checked = false; selectAll.indeterminate = false; }
+          syncBulkSelection();
+        });
+      }
+
       var liveMsg = document.getElementById("live-msg");
       var reloadTimer = null;
       function scheduleReload() {
+        if (document.querySelector(".cand-chk:checked")) return;
         if (reloadTimer) return;
         reloadTimer = setTimeout(function () { window.location.reload(); }, 800);
       }

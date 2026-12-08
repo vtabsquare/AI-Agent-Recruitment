@@ -151,3 +151,24 @@ def test_duplicate_candidate_email_preserves_record_and_resume_versions(h):
     assert detail.status_code == 200
     assert "Resume_v1.pdf" in detail.text
     assert "Resume_v2.pdf" in detail.text
+
+
+def test_dashboard_multiselect_and_bulk_delete(make_harness):
+    h = make_harness()
+    h.apply(sender="cand1@example.org", sender_name="Cand One", subject="Application - Python Developer", body="Python dev")
+    h.apply(sender="cand2@example.org", sender_name="Cand Two", subject="Application - Data Analyst", body="Data analyst")
+    h.run()
+
+    with h.ctx.db.session() as s:
+        app_ids = [a.id for a in s.scalars(select(Application)).all()]
+    assert len(app_ids) == 2
+
+    client = TestClient(create_app(h.ctx, h.orch))
+    dash = client.get("/dashboard").text
+    assert 'id="selectAllCands"' in dash and 'class="cand-chk"' in dash and "/dashboard/bulk-delete" in dash
+
+    reviewer = h.settings.approver_allowlist[0]
+    r_del = client.post("/dashboard/bulk-delete", data={"reviewer": reviewer, "app_ids": app_ids}, follow_redirects=False)
+    assert r_del.status_code == 303
+    with h.ctx.db.session() as s:
+        assert s.scalars(select(Application)).all() == []

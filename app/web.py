@@ -880,6 +880,96 @@ def create_app(
         )
         return RedirectResponse(url=f"/dashboard/{app_id}?msg={quote_plus(msg)}", status_code=303)
 
+    def _delete_one_application(s, app_id: str, actor: str) -> str | None:
+        app_obj = s.get(Application, app_id)
+        if not app_obj:
+            return None
+        cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+        cand_name = (cand.full_name if cand and cand.full_name else None) or app_obj.reply_to_addr or app_id
+        cand_email = (cand.email if cand else app_obj.reply_to_addr) or ""
+
+        docs = s.scalars(select(CandidateDocument).where(CandidateDocument.application_id == app_id)).all()
+        for d in docs:
+            if d.storage_path:
+                shared = s.scalar(
+                    select(CandidateDocument.id).where(
+                        CandidateDocument.sha256 == d.sha256,
+                        CandidateDocument.application_id != app_id,
+                        CandidateDocument.storage_path != "",
+                    )
+                )
+                if not shared:
+                    ctx.storage.delete(d.storage_path)
+            s.delete(d)
+
+        for sr in s.scalars(select(ScreeningResult).where(ScreeningResult.application_id == app_id)).all():
+            s.delete(sr)
+        for ap in s.scalars(select(ApprovalRequest).where(ApprovalRequest.application_id == app_id)).all():
+            s.delete(ap)
+        for cc in s.scalars(select(ConversationContext).where(ConversationContext.application_id == app_id)).all():
+            s.delete(cc)
+        for ob in s.scalars(select(EmailOutbox).where(EmailOutbox.application_id == app_id)).all():
+            s.delete(ob)
+        for t in s.scalars(select(AgentTask).where(AgentTask.application_id == app_id)).all():
+            s.delete(t)
+        from app.scheduling.agent import purge_application_scheduling
+        purge_application_scheduling(ctx, s, app_id)
+
+        ems = s.scalars(select(EmailMessage).where(EmailMessage.application_id == app_id)).all()
+        for em in ems:
+            for att in s.scalars(select(EmailAttachment).where(EmailAttachment.email_message_id == em.id)).all():
+                s.delete(att)
+            s.delete(em)
+
+        cand_id = app_obj.candidate_id
+        s.delete(app_obj)
+        s.flush()
+
+        if cand_id:
+            other_apps = s.scalar(select(Application.id).where(Application.candidate_id == cand_id))
+            if not other_apps:
+                cand_row = s.get(Candidate, cand_id)
+                if cand_row:
+                    s.delete(cand_row)
+
+        record_event(
+            s,
+            "CANDIDATE_RECORD_DELETED",
+            application_id=app_id,
+            source="DASHBOARD",
+            actor=actor,
+            payload={"candidate_name": cand_name, "candidate_email": cand_email, "application_id": app_id},
+        )
+        emit_activity("DASHBOARD", "Candidate Record Deleted", "WARNING",
+                      level="WARNING", app_id=app_id, candidate=cand_name)
+        return cand_name
+
+    @app.post("/dashboard/bulk-delete")
+    async def bulk_delete_candidates(request: Request) -> RedirectResponse:
+        from urllib.parse import quote_plus
+        form = await request.form()
+        reviewer = str(form.get("reviewer") or "")
+        app_ids = [str(x).strip() for x in form.getlist("app_ids") if str(x).strip()]
+        rtok = request.cookies.get("vtab_reviewer_token", "")
+        rinfo = verify_review_token(ctx.settings.approval_secret, rtok) if rtok else None
+        actor = (rinfo.reviewer if rinfo else reviewer).strip().lower()
+        if not actor or actor not in ctx.settings.approver_allowlist:
+            return RedirectResponse(
+                url=f"/dashboard?err={quote_plus('Unauthorized: only allowlisted users may delete candidate records.')}",
+                status_code=303,
+            )
+        if not app_ids:
+            return RedirectResponse(url="/dashboard?err=No+candidates+selected.", status_code=303)
+        deleted = 0
+        with ctx.db.session() as s:
+            for aid in dict.fromkeys(app_ids):
+                if _delete_one_application(s, aid, actor) is not None:
+                    deleted += 1
+        return RedirectResponse(
+            url=f"/dashboard?msg={quote_plus(f'Deleted {deleted} selected candidate record(s).')}",
+            status_code=303,
+        )
+
     @app.post("/dashboard/{app_id}/delete")
     def delete_candidate_record(
         request: Request,
@@ -900,73 +990,12 @@ def create_app(
             )
 
         with ctx.db.session() as s:
-            app_obj = s.get(Application, app_id)
-            if not app_obj:
+            cand_name = _delete_one_application(s, app_id, actor)
+            if cand_name is None:
                 return RedirectResponse(
                     url=f"/dashboard?err={quote_plus('Candidate application not found.')}",
                     status_code=303,
                 )
-            cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
-            cand_name = (cand.full_name if cand and cand.full_name else None) or app_obj.reply_to_addr or app_id
-            cand_email = (cand.email if cand else app_obj.reply_to_addr) or ""
-
-            # Safely delete stored resume files not shared with other applications
-            docs = s.scalars(select(CandidateDocument).where(CandidateDocument.application_id == app_id)).all()
-            for d in docs:
-                if d.storage_path:
-                    shared = s.scalar(
-                        select(CandidateDocument.id).where(
-                            CandidateDocument.sha256 == d.sha256,
-                            CandidateDocument.application_id != app_id,
-                            CandidateDocument.storage_path != "",
-                        )
-                    )
-                    if not shared:
-                        ctx.storage.delete(d.storage_path)
-                s.delete(d)
-
-            for sr in s.scalars(select(ScreeningResult).where(ScreeningResult.application_id == app_id)).all():
-                s.delete(sr)
-            for ap in s.scalars(select(ApprovalRequest).where(ApprovalRequest.application_id == app_id)).all():
-                s.delete(ap)
-            for cc in s.scalars(select(ConversationContext).where(ConversationContext.application_id == app_id)).all():
-                s.delete(cc)
-            for ob in s.scalars(select(EmailOutbox).where(EmailOutbox.application_id == app_id)).all():
-                s.delete(ob)
-            for t in s.scalars(select(AgentTask).where(AgentTask.application_id == app_id)).all():
-                s.delete(t)
-            # Phase 2: cancel future calendar bookings and remove scheduling rows (scheduling_events kept as audit)
-            from app.scheduling.agent import purge_application_scheduling
-            purge_application_scheduling(ctx, s, app_id)
-
-            ems = s.scalars(select(EmailMessage).where(EmailMessage.application_id == app_id)).all()
-            for em in ems:
-                for att in s.scalars(select(EmailAttachment).where(EmailAttachment.email_message_id == em.id)).all():
-                    s.delete(att)
-                s.delete(em)
-
-            cand_id = app_obj.candidate_id
-            s.delete(app_obj)
-            s.flush()
-
-            if cand_id:
-                other_apps = s.scalar(select(Application.id).where(Application.candidate_id == cand_id))
-                if not other_apps:
-                    cand_row = s.get(Candidate, cand_id)
-                    if cand_row:
-                        s.delete(cand_row)
-
-            # Historical WorkflowEvents are preserved; append deletion audit event
-            record_event(
-                s,
-                "CANDIDATE_RECORD_DELETED",
-                application_id=app_id,
-                source="DASHBOARD",
-                actor=actor,
-                payload={"candidate_name": cand_name, "candidate_email": cand_email, "application_id": app_id},
-            )
-            emit_activity("DASHBOARD", "Candidate Record Deleted", "WARNING",
-                          level="WARNING", app_id=app_id, candidate=cand_name)
 
         return RedirectResponse(
             url=f"/dashboard?msg={quote_plus(f'Deleted candidate record {cand_name} ({app_id}). Activity logs preserved.')}",
