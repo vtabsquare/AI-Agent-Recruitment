@@ -1,0 +1,9 @@
+version: sched-v1
+subject: [VTAB Scheduling] REMINDER {reminder_no}: availability needed for {candidate_name} - {job_title} [{request_ref}]
+---
+Reminder {reminder_no}: we are still waiting for your interview availability for {candidate_name} ({job_title}, {round_name}).
+
+Please reply to the ORIGINAL availability email with SLOT lines, e.g.
+  SLOT: 2026-12-10 11:00-11:45 IST
+
+Request reference: {request_ref}. If we do not hear back, the request will be escalated to {escalation_target}.

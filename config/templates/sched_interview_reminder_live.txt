@@ -1,0 +1,13 @@
+version: sched-live-v1
+subject: Reminder: interview {when_short} - {job_title}
+---
+Hello,
+
+This is a reminder of the upcoming {round_name} for the {job_title} position ({who}).
+
+Date & time : {when}
+Join link   : {meet_url}  (VTAB Square live interview room)
+
+Interview reference: {interview_ref}
+
+{company_name} Recruitment Team

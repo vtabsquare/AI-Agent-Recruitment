@@ -1,0 +1,15 @@
+version: v1-draft
+subject: Additional information requested for your application - {company_name}
+---
+Dear {candidate_name},
+
+Thank you for your application for the {job_title} position at {company_name}. To continue reviewing your application, we need some additional information:
+
+{question}
+
+Please reply to this email with the requested details (you may attach an updated resume).
+
+Reference: {application_ref}
+
+Kind regards,
+{company_name} Recruitment Team

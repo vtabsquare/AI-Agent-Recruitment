@@ -1,0 +1,20 @@
+version: sched-v1
+subject: Interview {confirm_word}: {job_title} at {company_name} - {when_short}
+---
+Dear {candidate_name},
+
+Your {round_name} for the {job_title} position is {confirm_word}.
+
+Date & time : {when}
+Duration    : {duration} minutes
+Format      : {interview_type} (Google Meet)
+Join link   : {meet_url}
+
+A calendar invitation has been sent to this email address. Please join a few minutes early from a quiet place with a stable internet connection, and test your camera and microphone beforehand.
+
+If you need to reschedule, reply to this email with your preferred dates and times.
+
+Interview reference: {interview_ref}
+
+Kind regards,
+{company_name} Recruitment Team

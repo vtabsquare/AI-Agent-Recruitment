@@ -1,0 +1,11 @@
+version: v1-draft
+subject: Your enquiry - {company_name}
+---
+Dear {candidate_name},
+
+Thank you for your message. We could not find an application associated with this email address.
+
+If you would like to apply, please reply with the job title in the subject line and your resume attached (PDF, DOC or DOCX).
+
+Kind regards,
+{company_name} Recruitment Team

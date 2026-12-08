@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>Congratulations! You Have Been Selected</title></head>
+<body style="margin:0;padding:0;background:#f4f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#182230;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="padding:24px 12px;background:#f4f7fb;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:620px;background:#ffffff;border:1px solid #dce3ec;border-radius:10px;overflow:hidden;">
+        <tr>
+          <td style="background:#0f172a;padding:20px 24px;color:#ffffff;">
+            <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#94a3b8;">{{ company_name }} Recruitment</div>
+            <div style="font-size:20px;font-weight:700;margin-top:4px;">Congratulations! You Have Been Selected</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:22px 24px;font-size:14px;line-height:1.6;">
+            <p style="margin:0 0 12px;">Dear <strong>{{ candidate_name }}</strong>,</p>
+            <p style="margin:0 0 12px;">We are delighted to inform you that you have been <strong>selected</strong> for the <strong>{{ job_title }}</strong> role at <strong>{{ company_name }}</strong> (Application: <code>{{ application_ref }}</code>).</p>
+            <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px 16px;margin:14px 0;color:#166534;">
+              <strong>Current Status:</strong> Selected<br />
+              Our HR team will initiate your formal onboarding shortly.
+            </div>
+            <p style="margin:16px 0;"><a href="{{ portal_url }}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:6px;">View Candidate Status Portal</a></p>
+            <p style="margin:12px 0 0;color:#475569;font-size:13px;">Questions? Contact us at <a href="mailto:{{ hr_contact_email }}" style="color:#1d4ed8;">{{ hr_contact_email }}</a>.</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>

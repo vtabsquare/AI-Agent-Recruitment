@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interview Availability – {{ job_title }} – {{ candidate_name }}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f6f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f9;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="620" cellspacing="0" cellpadding="0" style="max-width:620px;width:100%;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e2e8f0;">
+          <tr>
+            <td style="background:#0f172a;padding:20px 28px;color:#ffffff;">
+              <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#93c5fd;font-weight:600;">{{ company_name }} Recruitment</div>
+              <h1 style="margin:6px 0 0 0;font-size:20px;font-weight:700;color:#ffffff;">{{ heading }}</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px 28px;">
+              <p style="margin:0 0 14px 0;font-size:15px;line-height:1.5;">Dear Admin,</p>
+              <p style="margin:0 0 18px 0;font-size:15px;line-height:1.5;">A shortlisted candidate is ready for interview scheduling. Please select your available dates and times (Options 1–3, Custom Date, or let us know if none are available).</p>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:20px;">
+                <tr>
+                  <td style="padding:16px 18px;font-size:14px;line-height:1.6;">
+                    <div><strong>Candidate Name:</strong> {{ candidate_name }}</div>
+                    <div><strong>Position:</strong> {{ job_title }} ({{ round_name }} &middot; {{ interview_type }} &middot; {{ duration }} min)</div>
+                    {% if candidate_email %}<div><strong>Candidate Email:</strong> {{ candidate_email }}</div>{% endif %}
+                    <div><strong>Scheduling Request ID:</strong> {{ request_ref }} (Attempt {{ attempt }})</div>
+                    <div><strong>Window &amp; Constraints:</strong> {{ window }} &middot; {{ working_days }} {{ working_hours }} ({{ company_tz }})</div>
+                  </td>
+                </tr>
+              </table>
+
+              {% if preference_block %}
+              <div style="background:#fff7ed;border-left:4px solid #f59e0b;padding:12px 16px;margin-bottom:20px;border-radius:4px;font-size:13px;line-height:1.5;white-space:pre-line;">{{ preference_block }}</div>
+              {% endif %}
+
+              <div style="text-align:center;margin:24px 0;">
+                <a href="{{ admin_sched_url }}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:13px 28px;border-radius:8px;">Open Interview Scheduling</a>
+              </div>
+
+              <div style="background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;padding:14px 16px;font-size:13px;line-height:1.5;color:#475569;">
+                <strong style="color:#0f172a;">What you can do on the scheduling page:</strong>
+                <ul style="margin:8px 0 0 0;padding-left:18px;">
+                  <li>Select <strong>Option 1</strong>, <strong>Option 2</strong>, and/or <strong>Option 3</strong> with Date &amp; Time pickers.</li>
+                  <li>Choose <strong>Option 4 – Custom Date and Time</strong> with remarks.</li>
+                  <li>Select <strong>None of the above dates are available</strong> and provide your reason/preferred availability.</li>
+                </ul>
+                <div style="margin-top:10px;font-size:12px;color:#64748b;">Or reply to this email with <code>SLOT: YYYY-MM-DD HH:MM-HH:MM IST</code> keeping <code>SCHED-TOKEN: {{ token }}</code>.</div>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:#f8fafc;padding:14px 28px;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
+              VTAB Square Recruitment &middot; Request expires {{ expires_at }} UTC
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

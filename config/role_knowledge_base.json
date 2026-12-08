@@ -1,0 +1,263 @@
+{
+  "roles": [
+    {
+      "job_id": "JOB-DATA-ENGINEER-MID",
+      "title": "Data Engineer",
+      "aliases": ["Data Engineer", "ETL Developer", "Big Data Engineer"],
+      "department": "Engineering",
+      "location": "Chennai / Remote",
+      "employment_type": "Full-time",
+      "status": "ACTIVE",
+      "public_description": "Design, build, and maintain scalable data pipelines, ETL/ELT workflows, and cloud data warehouses.",
+      "experience_level": "Mid-Level",
+      "min_experience_years": 2.0,
+      "max_experience_years": 5.0,
+      "mandatory_skills": [
+        "Python",
+        "SQL",
+        "ETL / ELT",
+        "Data Pipelines",
+        "Apache Spark",
+        "PySpark",
+        "Data Warehousing",
+        "Data Modeling"
+      ],
+      "optional_skills": [
+        "Databricks",
+        "Azure Data Factory",
+        "AWS",
+        "Azure",
+        "Snowflake"
+      ],
+      "responsibilities": [
+        "Build and maintain scalable batch and streaming data pipelines",
+        "Develop ETL and ELT workflows across cloud data platforms",
+        "Design dimensional data models and optimize data warehouse queries",
+        "Ensure data quality and reliability across datasets"
+      ],
+      "weightages": {
+        "technical_skills": 40,
+        "relevant_experience": 25,
+        "project_experience": 20,
+        "role_responsibilities": 10,
+        "education_certification": 5
+      }
+    },
+    {
+      "job_id": "JOB-DATA-ENGINEER",
+      "title": "Senior Data Engineer",
+      "aliases": ["Senior Data Engineer", "Lead Data Engineer", "Principal Data Engineer"],
+      "department": "Engineering",
+      "location": "Remote",
+      "employment_type": "Full-time",
+      "status": "PAUSED",
+      "public_description": "Lead architecture and delivery of enterprise data pipelines, lakehouses, and cloud data platforms.",
+      "experience_level": "Senior",
+      "min_experience_years": 5.0,
+      "max_experience_years": 12.0,
+      "mandatory_skills": [
+        "Python",
+        "SQL",
+        "ETL / ELT",
+        "Data Pipelines",
+        "Apache Spark",
+        "PySpark",
+        "Data Warehousing",
+        "Data Modeling"
+      ],
+      "optional_skills": [
+        "Databricks",
+        "Azure Data Factory",
+        "AWS",
+        "Azure",
+        "Snowflake"
+      ],
+      "responsibilities": [
+        "Architect scalable enterprise data pipelines and lakehouse platforms",
+        "Lead ETL/ELT modernization and dimensional data modeling",
+        "Mentor engineers, conduct design reviews, and own production reliability",
+        "Collaborate with stakeholders on system design and data governance"
+      ],
+      "weightages": {
+        "technical_skills": 40,
+        "relevant_experience": 25,
+        "project_experience": 20,
+        "role_responsibilities": 10,
+        "education_certification": 5
+      }
+    },
+    {
+      "job_id": "JOB-DATA-ANALYST",
+      "title": "Data Analyst",
+      "aliases": ["Data Analyst", "Data Analytics", "Business Data Analyst", "BI Analyst"],
+      "department": "Analytics",
+      "location": "Chennai / Hybrid",
+      "employment_type": "Full-time",
+      "status": "ACTIVE",
+      "public_description": "Analyze business data, perform statistical analysis, and build executive dashboards and BI reports.",
+      "experience_level": "Mid-Level",
+      "min_experience_years": 2.0,
+      "max_experience_years": 5.0,
+      "mandatory_skills": [
+        "SQL",
+        "Advanced Excel",
+        "Power BI",
+        "Tableau",
+        "Data Visualization",
+        "Data Cleaning"
+      ],
+      "optional_skills": [
+        "DAX",
+        "Python",
+        "Pandas",
+        "NumPy",
+        "Statistics",
+        "Business Intelligence"
+      ],
+      "responsibilities": [
+        "Write complex SQL queries to extract and transform business data",
+        "Build interactive dashboards and reports in Power BI or Tableau",
+        "Clean, validate, and analyze datasets to uncover trends",
+        "Apply statistical analysis to support business decision-making"
+      ],
+      "weightages": {
+        "technical_skills": 40,
+        "relevant_experience": 25,
+        "project_experience": 20,
+        "role_responsibilities": 10,
+        "education_certification": 5
+      }
+    },
+    {
+      "job_id": "JOB-SENIOR-DATA-ANALYST",
+      "title": "Senior Data Analyst",
+      "aliases": ["Senior Data Analyst", "Lead Data Analyst", "Senior BI Analyst"],
+      "department": "Analytics",
+      "location": "Chennai / Hybrid",
+      "employment_type": "Full-time",
+      "status": "ACTIVE",
+      "public_description": "Lead analytics initiatives, executive BI architecture, and statistical modeling across business units.",
+      "experience_level": "Senior",
+      "min_experience_years": 5.0,
+      "max_experience_years": 10.0,
+      "mandatory_skills": [
+        "SQL",
+        "Advanced Excel",
+        "Power BI",
+        "Tableau",
+        "DAX",
+        "Data Visualization",
+        "Data Cleaning",
+        "Statistics",
+        "Business Intelligence"
+      ],
+      "optional_skills": [
+        "Python",
+        "Pandas",
+        "NumPy"
+      ],
+      "responsibilities": [
+        "Own end-to-end BI architecture, KPI frameworks, and executive reporting",
+        "Lead statistical analysis, experimentation, and forecasting initiatives",
+        "Mentor junior analysts and establish analytics best practices",
+        "Partner with leadership to translate business problems into data solutions"
+      ],
+      "weightages": {
+        "technical_skills": 40,
+        "relevant_experience": 25,
+        "project_experience": 20,
+        "role_responsibilities": 10,
+        "education_certification": 5
+      }
+    },
+    {
+      "job_id": "JOB-PYTHON-DEV",
+      "title": "Python Developer",
+      "aliases": ["Python Developer", "Python Engineer", "Backend Python Developer"],
+      "department": "Engineering",
+      "location": "Chennai / Hybrid",
+      "employment_type": "Full-time",
+      "status": "ACTIVE",
+      "public_description": "Build scalable backend services, REST APIs, and data-driven applications in Python.",
+      "experience_level": "Mid-Level",
+      "min_experience_years": 2.0,
+      "max_experience_years": 5.0,
+      "mandatory_skills": [
+        "Python",
+        "Django",
+        "Flask",
+        "FastAPI",
+        "REST APIs",
+        "Object-Oriented Programming",
+        "SQL / PostgreSQL",
+        "Git",
+        "Backend Development"
+      ],
+      "optional_skills": [
+        "Pandas",
+        "NumPy",
+        "Docker",
+        "pytest",
+        "CI/CD"
+      ],
+      "responsibilities": [
+        "Design and develop backend services and RESTful APIs in Python",
+        "Write clean, modular, object-oriented, and well-tested code",
+        "Integrate relational databases such as PostgreSQL and optimize queries",
+        "Collaborate with cross-functional teams using Git workflows"
+      ],
+      "weightages": {
+        "technical_skills": 40,
+        "relevant_experience": 25,
+        "project_experience": 20,
+        "role_responsibilities": 10,
+        "education_certification": 5
+      }
+    },
+    {
+      "job_id": "JOB-SENIOR-PYTHON-DEV",
+      "title": "Senior Python Developer",
+      "aliases": ["Senior Python Developer", "Senior Python Engineer", "Lead Python Developer"],
+      "department": "Engineering",
+      "location": "Chennai / Hybrid",
+      "employment_type": "Full-time",
+      "status": "ACTIVE",
+      "public_description": "Architect and lead high-throughput Python backend platforms, microservices, and APIs.",
+      "experience_level": "Senior",
+      "min_experience_years": 5.0,
+      "max_experience_years": 12.0,
+      "mandatory_skills": [
+        "Python",
+        "Django",
+        "Flask",
+        "FastAPI",
+        "REST APIs",
+        "Object-Oriented Programming",
+        "SQL / PostgreSQL",
+        "Git",
+        "Backend Development"
+      ],
+      "optional_skills": [
+        "Pandas",
+        "NumPy",
+        "Docker",
+        "Kubernetes",
+        "AWS",
+        "pytest"
+      ],
+      "responsibilities": [
+        "Architect scalable Python microservices, REST APIs, and distributed systems",
+        "Lead code reviews, mentor developers, and enforce engineering standards",
+        "Own database performance tuning, security, and production reliability",
+        "Drive end-to-end technical delivery across backend initiatives"
+      ],
+      "weightages": {
+        "technical_skills": 40,
+        "relevant_experience": 25,
+        "project_experience": 20,
+        "role_responsibilities": 10,
+        "education_certification": 5
+      }
+    }
+  ]
+}

@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Activity Logs – {{ company_name }}</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --border: #e2e8f0;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      background: #0f172a;
+      color: #fff;
+      padding: 14px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      border-bottom: 1px solid #1e293b;
+    }
+    header .brand { font-size: 1.08rem; font-weight: 700; letter-spacing: -0.01em; }
+    header nav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    header nav a {
+      color: #cbd5e1;
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 8px;
+      transition: background 0.15s, color 0.15s;
+    }
+    header nav a:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+    header nav a.active { background: #2563eb; color: #fff; font-weight: 600; }
+    .container { max-width: 1320px; margin: 28px auto; padding: 0 20px 56px; }
+    .page-head { margin-bottom: 20px; }
+    .page-head h1 { margin: 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+    .page-head p { margin: 2px 0 0; color: var(--muted); font-size: 0.92rem; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 22px;
+      box-shadow: var(--shadow);
+      overflow-x: auto;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-header h2 { margin: 0; font-size: 1.12rem; font-weight: 700; }
+    .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; align-items: end; }
+    label { display: block; font-size: 0.8rem; font-weight: 600; color: #334155; margin-bottom: 5px; }
+    input, select {
+      width: 100%;
+      padding: 8px 11px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text);
+    }
+    input:focus, select:focus { outline: 2px solid rgba(37, 99, 235, 0.25); border-color: var(--primary); }
+    .btn {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 16px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .btn-sec { background: #f1f5f9; color: #1e293b; border: 1px solid var(--border); }
+    .btn-sec:hover { background: #e2e8f0; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 12px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th {
+      font-size: 0.74rem;
+      color: var(--muted);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: #f8fafc;
+    }
+    tbody tr:hover td { background: #f8fafc; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 600; background: #e2e8f0; color: #334155; }
+    .badge-ok { background: #dcfce7; color: #166534; }
+    .badge-warn { background: #fef3c7; color: #92400e; }
+    .badge-info { background: #dbeafe; color: #1e40af; }
+    .mono { font-variant-numeric: tabular-nums; font-size: 0.84rem; color: #334155; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">{{ company_name }} – Centralized Activity Logs</div>
+    <nav>
+      <a href="/dashboard">Recruitment Dashboard</a>
+      <a href="/admin/kb">Admin Knowledge Base</a>
+      <a href="/activity-logs" class="active">Activity Logs</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div class="page-head">
+      <h1>Activity Logs</h1>
+      <p>Immutable audit trail of email intake, AI screening, Knowledge Base updates, approvals, and candidate record changes.</p>
+    </div>
+
+    <div class="card">
+      <form method="get" action="/activity-logs" class="filters">
+        <div>
+          <label for="q">Search</label>
+          <input id="q" name="q" placeholder="Candidate, ID, keyword..." value="{{ q }}" />
+        </div>
+        <div>
+          <label for="actor">Performed By</label>
+          <select id="actor" name="actor">
+            <option value="">All Users</option>
+            {% for a in actors %}
+              <option value="{{ a }}" {% if selected_actor == a %}selected{% endif %}>{{ a }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="event_type">Activity Type</label>
+          <select id="event_type" name="event_type">
+            <option value="">All Activities</option>
+            {% for t in event_types %}
+              <option value="{{ t }}" {% if selected_type == t %}selected{% endif %}>{{ t }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="date_from">From Date</label>
+          <input id="date_from" name="date_from" type="date" value="{{ date_from }}" />
+        </div>
+        <div>
+          <label for="date_to">To Date</label>
+          <input id="date_to" name="date_to" type="date" value="{{ date_to }}" />
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button type="submit" class="btn">Filter</button>
+          <a href="/activity-logs" class="btn btn-sec">Reset</a>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Activity History ({{ logs|length }})</h2>
+        <span style="font-size:0.82rem; color:var(--muted);">Newest activities shown first · Read-only audit log</span>
+      </div>
+      {% if logs %}
+        <table>
+          <thead>
+            <tr>
+              <th>Date &amp; Time (UTC)</th>
+              <th>Action Type</th>
+              <th>Activity Description</th>
+              <th>Related Candidate / Role</th>
+              <th>Performed By</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for log in logs %}
+              <tr>
+                <td class="mono" style="white-space:nowrap;">{{ log.occurred_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                <td>
+                  <strong>{{ log.action_label }}</strong><br />
+                  <small style="color:var(--muted);">{{ log.event_type }}</small>
+                </td>
+                <td>{{ log.description }}</td>
+                <td>{{ log.related_candidate }}</td>
+                <td style="white-space:nowrap;"><strong>{{ log.actor }}</strong></td>
+                <td>
+                  <span class="badge {% if log.status == 'SUCCESS' %}badge-ok{% elif log.status == 'WARNING' %}badge-warn{% else %}badge-info{% endif %}">
+                    {{ log.status }}
+                  </span>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p style="color:var(--muted); margin:8px 0;">No activity logs match your filter criteria.</p>
+      {% endif %}
+    </div>
+  </main>
+</body>
+</html>

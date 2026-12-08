@@ -1,0 +1,271 @@
+<style>
+  :root{--navy:#0f172a;--navy2:#1e293b;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bg:#f1f5f9;--card:#fff;
+    --orange:#ea580c;--orange2:#c2410c;--green:#16a34a;--red:#dc2626;--amber:#d97706;--blue:#2563eb}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;font-size:14px}
+  .topbar{background:var(--navy);color:#fff;padding:10px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .brand{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#fdba74;font-weight:700}
+  .screen-badge{display:inline-block;border:2px solid #fff;border-radius:6px;padding:6px 14px;font-weight:700;font-size:15px;background:var(--navy2)}
+  .meta{font-size:12px;color:#cbd5e1;margin-top:4px}
+  .wrap{padding:16px 20px;max-width:1500px;margin:0 auto}
+  .grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(340px,1fr);gap:16px;align-items:start}
+  @media (max-width:980px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 2px rgba(15,23,42,.05)}
+  .card h3{margin:0;padding:12px 16px;border-bottom:1px solid var(--line);font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .card .body{padding:14px 16px}
+  .video{position:relative;width:100%;aspect-ratio:16/9;background:#020617;border-radius:12px;overflow:hidden;border:1px solid #1e293b}
+  .video iframe{width:100%;height:100%;border:0}
+  .video .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#94a3b8;text-align:center;padding:20px;gap:8px}
+  .controls{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0}
+  .ctl{border:1px solid var(--line);background:#fff;border-radius:10px;padding:12px;font-weight:700;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:.15s}
+  .ctl:hover{border-color:#94a3b8}
+  .ctl.off{background:#fef2f2;border-color:#fecaca;color:var(--red)}
+  .ctl.on-hand{background:#fffbeb;border-color:#fcd34d;color:var(--amber)}
+  .btn{border:0;border-radius:8px;padding:10px 18px;font-weight:700;font-size:14px;cursor:pointer}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn-orange{background:var(--orange);color:#fff}.btn-orange:hover:not(:disabled){background:var(--orange2)}
+  .btn-dark{background:var(--navy);color:#fff}.btn-red{background:var(--red);color:#fff}
+  .btn-ghost{background:#fff;border:1px solid var(--line);color:var(--ink)}
+  .btn-sm{padding:6px 10px;font-size:12px}
+  .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 12px;font-weight:700;font-size:12px}
+  .pill .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+  .pill.live{background:#dcfce7;color:#166534}.pill.live .dot{animation:pulse 1.2s infinite}
+  .pill.ended{background:#fee2e2;color:#991b1b}.pill.sched{background:#e2e8f0;color:#334155}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(22,163,74,.6)}70%{box-shadow:0 0 0 8px rgba(22,163,74,0)}100%{box-shadow:0 0 0 0 rgba(22,163,74,0)}}
+  .monitor{border:2px solid #fff;border-radius:8px;padding:6px 12px;display:flex;align-items:center;gap:10px;background:var(--navy2)}
+  .monitor .lbl{font-weight:700}
+  .tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;background:#eff6ff;color:#1e40af}
+  .tag.BASIC{background:#ecfdf5;color:#065f46}.tag.INTERMEDIATE{background:#eff6ff;color:#1e40af}.tag.ADVANCED{background:#faf5ff;color:#6b21a8}
+  .st{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700}
+  .st.PENDING{background:#f1f5f9;color:#475569}.st.LAUNCHED{background:#fff7ed;color:#9a3412}
+  .st.ANSWERED{background:#eff6ff;color:#1e40af}.st.COMPLETED{background:#dcfce7;color:#166534}
+  .res{display:inline-block;border-radius:6px;padding:4px 12px;font-weight:800;font-size:13px}
+  .res.Correct{background:#dcfce7;color:#166534}.res.Wrong{background:#fee2e2;color:#991b1b}
+  .muted{color:var(--muted)}.small{font-size:12px}
+  .banner{display:none;margin:0 0 12px;padding:12px 16px;border-radius:10px;font-weight:600}
+  .banner.warn{display:block;background:#fffbeb;border:1px solid #fcd34d;color:#92400e}
+  .banner.bad{display:block;background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
+  .toast{position:fixed;right:18px;bottom:18px;background:var(--navy);color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);display:none;max-width:380px;z-index:60}
+  .overlay{position:fixed;inset:0;background:rgba(15,23,42,.72);display:none;align-items:center;justify-content:center;z-index:50}
+  .overlay .box{background:#fff;border-radius:14px;padding:26px;max-width:480px;text-align:center}
+  textarea{width:100%;min-height:200px;border:1px solid var(--line);border-radius:10px;padding:12px;font:inherit;resize:vertical}
+  textarea:focus{outline:2px solid #bfdbfe;border-color:#93c5fd}
+  .bar{height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden}.bar>div{height:100%;background:var(--blue);transition:width .4s}
+</style>
+<script>
+  window.LIVE = (function () {
+    const cfg = { sid: {{ session_id|tojson }}, token: {{ token|tojson }} };
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    async function api(path, opts = {}) {
+      const headers = Object.assign({ "X-Interview-Token": cfg.token }, opts.headers || {});
+      let body = opts.body;
+      if (body && !(body instanceof Blob) && typeof body !== "string") { body = JSON.stringify(body); headers["Content-Type"] = "application/json"; }
+      const r = await fetch(`/api/interviews/${encodeURIComponent(cfg.sid)}/live${path}`, { method: opts.method || "GET", headers, body });
+      let data = {};
+      try { data = await r.json(); } catch (e) {}
+      if (!r.ok) { const err = new Error(data.detail || `Request failed (${r.status})`); err.status = r.status; throw err; }
+      return data;
+    }
+    function connect(onEvent, onReconnect) {
+      let es, first = true;
+      const open = () => {
+        es = new EventSource(`/api/interviews/${encodeURIComponent(cfg.sid)}/live/events?token=${encodeURIComponent(cfg.token)}`);
+        es.onopen = () => { if (!first && onReconnect) onReconnect(); first = false; };
+        const types = ["MEETING_STATUS_CHANGED","QUESTION_LAUNCHED","QUESTIONS_SELECTED","ANSWER_RECEIVED","ANSWER_SUBMITTED","ANSWER_EVALUATED",
+          "ANSWER_REVIEWED","QUESTION_CHECKED","PROCTOR_ALERT","PROCTOR_WARNING","HAND_RAISED","PARTICIPANT_PRESENCE","AUDIT_EVENT","REPORT_READY"];
+        types.forEach((t) => es.addEventListener(t, (e) => { try { onEvent(t, JSON.parse(e.data).data); } catch (x) { console.error(x); } }));
+      };
+      open();
+      return () => es && es.close();
+    }
+    function statusPill(el, status) {
+      const s = status || "SCHEDULED";
+      el.className = "pill " + (s === "LIVE" ? "live" : s === "LIVE_ENDED" ? "ended" : "sched");
+      el.innerHTML = `<span class="dot"></span>${s === "LIVE" ? "Live" : s === "LIVE_ENDED" ? "Live Ended" : esc(s.charAt(0) + s.slice(1).toLowerCase())}`;
+    }
+    let toastT;
+    function toast(msg, ms = 4000) {
+      const t = document.getElementById("toast"); if (!t) return;
+      t.textContent = msg; t.style.display = "block"; clearTimeout(toastT); toastT = setTimeout(() => (t.style.display = "none"), ms);
+    }
+    function fmtTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      return `${d.toLocaleTimeString()} <span class="muted small">(${d.toISOString().slice(11, 19)} UTC)</span>`;
+    }
+    const _loadedScripts = {};
+    function loadScript(src) {
+      if (window.JitsiMeetExternalAPI) return Promise.resolve();
+      if (_loadedScripts[src]) return _loadedScripts[src];
+      _loadedScripts[src] = new Promise((res, rej) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.onload = res;
+        s.onerror = (e) => { delete _loadedScripts[src]; rej(e); };
+        document.head.appendChild(s);
+      });
+      return _loadedScripts[src];
+    }
+    function disposeJitsi(container) {
+      const api = (container && container.__jitsiApi) || window.__vtabJitsiApi;
+      if (api) {
+        try { api.executeCommand("hangup"); } catch (e) {}
+        try { api.dispose(); } catch (e) {}
+      }
+      if (container) container.__jitsiApi = null;
+      window.__vtabJitsiApi = null;
+    }
+    // Embedded, customised Jitsi Meet via the External API (default toolbar hidden: VTAB renders Mic/Video/Raise Hand)
+    async function jitsi(container, j, handlers = {}) {
+      if (!j) {
+        disposeJitsi(container);
+        container.innerHTML = `<div class="ph"><b>Meeting room closed</b><span>This interview has ended.</span></div>`;
+        return null;
+      }
+      if (container.__jitsiPending) return container.__jitsiPending;
+      const start = (async () => {
+        disposeJitsi(container);
+        try { await loadScript(`https://${j.domain}/external_api.js`); }
+        catch (e) {
+          container.innerHTML = `<div class="ph"><b>Video could not be loaded</b><span>Check your network or open the room directly:</span>
+            <a style="color:#93c5fd" target="_blank" rel="noopener" href="https://${esc(j.domain)}/${esc(j.room_name)}${j.jwt ? "?jwt=" + esc(j.jwt) : ""}">Open interview room</a></div>`;
+          return null;
+        }
+        container.innerHTML = "";
+        const api = new JitsiMeetExternalAPI(j.domain, {
+          roomName: j.room_name, jwt: j.jwt || undefined, parentNode: container, width: "100%", height: "100%",
+          userInfo: { displayName: j.display_name, email: j.email || undefined },
+          configOverwrite: {
+            prejoinPageEnabled: false, prejoinConfig: { enabled: false }, disableDeepLinking: true, enableWelcomePage: false,
+            toolbarButtons: [], hideConferenceSubject: true, disableInviteFunctions: true, startWithAudioMuted: true,
+            startWithVideoMuted: true, disableInitialGUM: true, startAudioOnly: false,
+            enableClosePage: false, disableReactions: true,
+            notifications: [], subject: "VTAB Square Interview"
+          },
+          interfaceConfigOverwrite: { APP_NAME: "VTab Meet", NATIVE_APP_NAME: "VTab Meet", PROVIDER_NAME: "VTab", TOOLBAR_BUTTONS: [], SHOW_JITSI_WATERMARK: false, SHOW_WATERMARK_FOR_GUESTS: false,
+            SHOW_BRAND_WATERMARK: false, SHOW_CHROME_EXTENSION_BANNER: false, MOBILE_APP_PROMO: false, DISABLE_JOIN_LEAVE_NOTIFICATIONS: true }
+        });
+        container.__jitsiApi = api;
+        window.__vtabJitsiApi = api;
+        Object.entries(handlers).forEach(([ev, fn]) => api.addListener(ev, fn));
+        return api;
+      })();
+      container.__jitsiPending = start;
+      try { return await start; } finally { container.__jitsiPending = null; }
+    }
+    // Single-tab Jitsi lock: prevents duplicate tiles on browser refresh or opening the same link in multiple tabs.
+    async function joinOnce(container, j, handlers = {}, onApi = null) {
+      if (!j) return jitsi(container, j, handlers);
+      const roleKey = j.moderator ? "recruiter" : "candidate";
+      const userKey = (j.email || roleKey).toLowerCase();
+      const lockKey = `vtab-jitsi-lock:${cfg.sid}:${roleKey}:${userKey}`;
+      const tabId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      let hbTimer = null, bc = null, cleaned = false;
+
+      const writeLock = () => {
+        try { localStorage.setItem(lockKey, JSON.stringify({ tabId, ts: Date.now() })); } catch (e) {}
+      };
+      const readLock = () => {
+        try { return JSON.parse(localStorage.getItem(lockKey) || "null"); } catch (e) { return null; }
+      };
+      const releaseLock = () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearInterval(hbTimer);
+        disposeJitsi(container);
+        try {
+          const cur = readLock();
+          if (cur && cur.tabId === tabId) localStorage.removeItem(lockKey);
+        } catch (e) {}
+        if (bc) { try { bc.postMessage({ type: "RELEASED", tabId }); } catch (e) {} }
+      };
+
+      window.addEventListener("pagehide", releaseLock);
+      window.addEventListener("beforeunload", releaseLock);
+
+      const activate = async () => {
+        cleaned = false;
+        writeLock();
+        clearInterval(hbTimer);
+        hbTimer = setInterval(writeLock, 2000);
+        const api = await jitsi(container, j, handlers);
+        if (onApi) onApi(api);
+        return api;
+      };
+
+      const showDuplicateNotice = (msg) => {
+        disposeJitsi(container);
+        clearInterval(hbTimer);
+        container.innerHTML = `<div class="ph"><b>${esc(msg)}</b>
+          <span>To prevent duplicate video tiles, only one active tab can join this interview room.</span>
+          <button class="btn btn-orange btn-sm" id="vtabTakeoverBtn" type="button">Switch Meeting to This Tab</button></div>`;
+        const btn = document.getElementById("vtabTakeoverBtn");
+        if (btn) {
+          btn.onclick = async () => {
+            btn.disabled = true;
+            btn.textContent = "Switching…";
+            if (bc) { try { bc.postMessage({ type: "TAKEOVER", tabId }); } catch (e) {} }
+            await new Promise((r) => setTimeout(r, 350));
+            await activate();
+          };
+        }
+      };
+
+      if (typeof BroadcastChannel !== "undefined") {
+        bc = new BroadcastChannel(lockKey);
+        let peerActive = false;
+        bc.onmessage = (ev) => {
+          const m = ev.data || {};
+          if (m.tabId === tabId) return;
+          if (m.type === "PING" && !cleaned && (container.__jitsiApi || container.__jitsiPending)) {
+            bc.postMessage({ type: "PONG", tabId });
+          } else if (m.type === "PONG") {
+            peerActive = true;
+          } else if (m.type === "TAKEOVER") {
+            clearInterval(hbTimer);
+            cleaned = true;
+            if (onApi) onApi(null);
+            showDuplicateNotice("Meeting moved to another tab");
+          }
+        };
+        bc.postMessage({ type: "PING", tabId });
+        await new Promise((r) => setTimeout(r, 180));
+        const cur = readLock();
+        if (peerActive || (cur && cur.tabId !== tabId && Date.now() - cur.ts < 5000)) {
+          showDuplicateNotice("Already connected in another tab");
+          return null;
+        }
+      } else {
+        const cur = readLock();
+        if (cur && cur.tabId !== tabId && Date.now() - cur.ts < 5000) {
+          showDuplicateNotice("Already connected in another tab");
+          return null;
+        }
+      }
+      return activate();
+    }
+    // Mic / Video / Raise Hand controls synced with the Jitsi External API
+    function wireControls(getApi, onHand) {
+      const mic = document.getElementById("ctlMic"), vid = document.getElementById("ctlVideo"), hand = document.getElementById("ctlHand");
+      let handUp = false;
+      const setAudio = (muted) => { mic.classList.toggle("off", muted); mic.innerHTML = muted ? "🔇 Mic Off" : "🎙️ Mic"; };
+      const setVideo = (muted) => { vid.classList.toggle("off", muted); vid.innerHTML = muted ? "🚫 Video Off" : "🎥 Video"; };
+      // Mic & Camera ALWAYS start OFF; user must explicitly click to enable.
+      setAudio(true);
+      setVideo(true);
+      mic.onclick = () => getApi() && getApi().executeCommand("toggleAudio");
+      vid.onclick = () => getApi() && getApi().executeCommand("toggleVideo");
+      hand.onclick = () => {
+        handUp = !handUp;
+        if (getApi()) getApi().executeCommand("toggleRaiseHand");
+        hand.classList.toggle("on-hand", handUp); hand.innerHTML = handUp ? "✋ Lower Hand" : "✋ Raise Hand";
+        if (onHand) onHand(handUp);
+      };
+      return {
+        audio: setAudio,
+        video: setVideo,
+      };
+    }
+    return { cfg, esc, api, connect, statusPill, toast, fmtTime, jitsi, joinOnce, disposeJitsi, wireControls };
+  })();
+</script>

@@ -1,0 +1,6 @@
+version: v1
+subject: Re: [VTAB Approval] {application_ref} - decision recorded: {decision}
+---
+Your decision {decision} for application {application_ref} ({job_title}, {candidate_name}) was recorded at {decided_at} UTC.
+
+Resulting action: {action_text}

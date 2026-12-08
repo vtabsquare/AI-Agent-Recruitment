@@ -1,0 +1,24 @@
+version: sched-live-v1
+subject: Interview {confirm_word}: {job_title} at {company_name} - {when_short}
+---
+Dear {candidate_name},
+
+Your {round_name} for the {job_title} position is {confirm_word}.
+
+Date & time : {when}
+Duration    : {duration} minutes
+Format      : {interview_type} (VTAB Square live video interview - VTab Meet)
+Join link   : {meet_url}
+
+Open the link in Google Chrome or Microsoft Edge on a laptop/desktop and allow camera and microphone access.
+The recruiter will share each question on your screen; type or record your answer and press Submit.
+Please stay on the interview tab: switching tabs or leaving the window is monitored.
+
+A calendar invitation has been sent to this email address. Please join a few minutes early from a quiet place with a stable internet connection, and test your camera and microphone beforehand.
+
+If you need to reschedule, reply to this email with your preferred dates and times.
+
+Interview reference: {interview_ref}
+
+Kind regards,
+{company_name} Recruitment Team

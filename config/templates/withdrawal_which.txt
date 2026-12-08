@@ -1,0 +1,13 @@
+version: v1-draft
+subject: Which application would you like to withdraw? - {company_name}
+---
+Dear {candidate_name},
+
+We received your request to withdraw an application. You have more than one active application with us:
+
+{status_lines}
+
+Please reply with the reference of the application you want to withdraw.
+
+Kind regards,
+{company_name} Recruitment Team

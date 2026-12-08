@@ -1,0 +1,10 @@
+version: sched-v1
+subject: Re: Interview scheduling - {job_title}
+---
+Dear {candidate_name},
+
+{message}
+
+{options_block}
+Kind regards,
+{company_name} Recruitment Team

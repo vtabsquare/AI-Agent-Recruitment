@@ -1,0 +1,13 @@
+version: v3
+subject: Congratulations! Your Profile Has Been Shortlisted – {job_title}
+---
+Dear {candidate_name},
+
+Congratulations! Your profile has been shortlisted for the {job_title} position based on our resume screening process.
+
+We are pleased to move your application to the next stage of recruitment. Our recruitment team will contact you regarding the interview schedule and further details.
+
+Thank you for your interest in joining our team.
+
+Best Regards,
+VTAB Square Recruitment Team

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interview Scheduling – {{ job_title }} – VTAB Square Recruitment</title>
+  <style>
+    :root { --bg:#f4f6f9; --card:#fff; --ink:#0f172a; --muted:#475569; --line:#e2e8f0; --blue:#2563eb; --blue-dark:#1d4ed8; --green:#059669; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif; background:var(--bg); color:var(--ink); padding:24px 12px; }
+    .wrap { max-width:720px; margin:0 auto; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:0 4px 16px rgba(15,23,42,.06); }
+    .hdr { background:#0f172a; color:#fff; padding:22px 28px; }
+    .hdr .brand { font-size:12px; letter-spacing:1px; text-transform:uppercase; color:#93c5fd; font-weight:600; }
+    .hdr h1 { margin:6px 0 0; font-size:20px; }
+    .body { padding:24px 28px; }
+    .info { background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:14px 18px; margin-bottom:20px; font-size:14px; line-height:1.65; }
+    .alert { padding:14px 16px; border-radius:8px; margin-bottom:18px; font-size:14px; }
+    .alert.err { background:#fef2f2; border:1px solid #fecaca; color:#991b1b; }
+    .alert.ok { background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; }
+    h2 { font-size:15px; margin:20px 0 10px; color:var(--ink); }
+    .opt { border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin-bottom:12px; background:#fff; }
+    .opt label.rad { display:flex; align-items:center; gap:10px; font-weight:600; font-size:14px; cursor:pointer; }
+    .slot-detail { margin-left:26px; margin-top:4px; font-size:14px; color:#1e40af; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:10px; }
+    .field label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+    input[type="date"], input[type="time"], input[type="text"], textarea { width:100%; padding:9px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:14px; font-family:inherit; }
+    textarea { min-height:84px; resize:vertical; }
+    .none-box { background:#f8fafc; border:1px dashed #94a3b8; border-radius:8px; padding:16px; margin-top:16px; }
+    .btn { display:inline-block; width:100%; margin-top:20px; background:var(--blue); color:#fff; border:none; border-radius:8px; padding:13px 20px; font-size:15px; font-weight:600; cursor:pointer; }
+    .btn:hover { background:var(--blue-dark); }
+    .ftr { background:#f8fafc; border-top:1px solid var(--line); padding:14px 28px; font-size:12px; color:var(--muted); }
+    @media (max-width:600px) { .grid { grid-template-columns:1fr; } .body, .hdr { padding:18px; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      <div class="brand">VTAB Square Recruitment</div>
+      <h1>Interview Scheduling – {{ job_title }} Position</h1>
+    </div>
+    <div class="body">
+      {% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+      {% if success %}
+        <div class="alert ok">
+          <strong>{{ success }}</strong>
+          {% if confirmed_when %}
+            <div style="margin-top:8px;"><strong>Confirmed Date &amp; Time:</strong> {{ confirmed_when }}</div>
+            <div><strong>Confirmation ID:</strong> {{ interview_ref }}</div>
+            {% if meet_url %}<div><strong>Google Meet Link:</strong> <a href="{{ meet_url }}">{{ meet_url }}</a></div>{% endif %}
+          {% endif %}
+        </div>
+      {% else %}
+      <p style="margin-top:0;font-size:15px;">Dear {{ candidate_name }},</p>
+      <p style="font-size:14.5px;color:var(--muted);">{{ intro }}</p>
+
+      <div class="info">
+        <div><strong>Position:</strong> {{ job_title }} ({{ round_name }})</div>
+        <div><strong>Format &amp; Duration:</strong> {{ interview_type }} &middot; {{ duration }} minutes</div>
+        <div><strong>Timezone:</strong> {{ display_tz }}</div>
+        <div><strong>Respond By:</strong> {{ expires_at }}</div>
+      </div>
+
+      <form method="post" action="/scheduling/candidate" id="candSchedForm">
+        <input type="hidden" name="token" value="{{ token }}">
+
+        {% if options_list %}
+        <h2>Select Your Preferred Interview Slot (Choose One)</h2>
+        {% for opt in options_list %}
+        <div class="opt">
+          <label class="rad">
+            <input type="radio" name="selection" value="option_{{ opt.n }}" {% if selected_val == 'option_' ~ opt.n %}checked{% endif %}>
+            Option {{ opt.n }}
+          </label>
+          <div class="slot-detail">{{ opt.label }}</div>
+        </div>
+        {% endfor %}
+        {% endif %}
+
+        <h2>Option 4 – Request a Custom Date and Time</h2>
+        <div class="opt">
+          <label class="rad">
+            <input type="radio" name="selection" value="custom" {% if selected_val == 'custom' %}checked{% endif %}>
+            Request a custom date and time
+          </label>
+          <div class="grid">
+            <div class="field">
+              <label for="custom_date">Preferred Date</label>
+              <input type="date" id="custom_date" name="custom_date" value="{{ form_vals.get('custom_date', '') }}">
+            </div>
+            <div class="field">
+              <label for="custom_time">Preferred Time ({{ display_tz }})</label>
+              <input type="time" id="custom_time" name="custom_time" value="{{ form_vals.get('custom_time', '') }}">
+            </div>
+          </div>
+          <div class="field" style="margin-top:10px;">
+            <label for="custom_remarks">Optional Remarks</label>
+            <input type="text" id="custom_remarks" name="custom_remarks" placeholder="Why the proposed dates do not work" value="{{ form_vals.get('custom_remarks', '') }}">
+          </div>
+        </div>
+
+        <div class="none-box">
+          <label class="rad" style="display:flex;align-items:center;gap:10px;font-weight:600;font-size:14px;cursor:pointer;">
+            <input type="radio" name="selection" value="none" {% if selected_val == 'none' %}checked{% endif %}>
+            None of these dates are suitable for me.
+          </label>
+          <div class="field" style="margin-top:10px;">
+            <label for="none_reason">Please mention your preferred interview date, time, or reason.</label>
+            <textarea id="none_reason" name="none_reason" placeholder="Share your preferred availability or reason">{{ form_vals.get('none_reason', '') }}</textarea>
+          </div>
+        </div>
+
+        <div id="clientErr" class="alert err" style="display:none;margin-top:14px;"></div>
+        <button type="submit" class="btn">Submit My Preferred Interview Slot</button>
+      </form>
+      <script>
+        document.getElementById('candSchedForm').addEventListener('submit', function(e) {
+          var errBox = document.getElementById('clientErr');
+          errBox.style.display = 'none';
+          var sel = document.querySelector('input[name="selection"]:checked');
+          if (!sel) {
+            e.preventDefault();
+            errBox.textContent = 'Please select an interview option, custom date, or provide a reason.';
+            errBox.style.display = 'block';
+            return;
+          }
+          if (sel.value === 'custom') {
+            if (!document.getElementById('custom_date').value || !document.getElementById('custom_time').value) {
+              e.preventDefault();
+              errBox.textContent = 'Please choose both your preferred date and time.';
+              errBox.style.display = 'block';
+            }
+          } else if (sel.value === 'none') {
+            if (!document.getElementById('none_reason').value.trim()) {
+              e.preventDefault();
+              errBox.textContent = 'Please mention your preferred interview date, time, or reason.';
+              errBox.style.display = 'block';
+            }
+          }
+        });
+      </script>
+      {% endif %}
+    </div>
+    <div class="ftr">VTAB Square Recruitment &middot; vitabsquare@gmail.com</div>
+  </div>
+</body>
+</html>

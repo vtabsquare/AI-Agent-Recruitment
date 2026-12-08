@@ -1,0 +1,15 @@
+version: sched-v1
+subject: [VTAB Scheduling] Please confirm availability: {candidate_name} - {job_title} [{request_ref}]
+---
+We read your availability as the following slot(s). Nothing has been offered to the candidate yet.
+
+{slots}
+
+If this is correct, reply with a single line at the top:
+
+  CONFIRM
+
+If not, reply with the exact SLOT lines instead (SLOT: YYYY-MM-DD HH:MM-HH:MM TZ).
+
+Keep this line in the quoted text of your reply (expires {expires_at} UTC):
+SCHED-TOKEN: {token}

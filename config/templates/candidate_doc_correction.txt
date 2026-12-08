@@ -1,0 +1,19 @@
+version: v1
+subject: Action Required: Document Correction Requested - {job_title} ({application_ref})
+---
+Dear {candidate_name},
+
+During verification of your submitted documents for {job_title} (Application ID: {application_ref}), our recruiter requested corrections for the following document(s):
+
+{correction_list}
+
+Reason / Instructions:
+{correction_reason}
+
+Please re-upload the corrected document(s) and resubmit using your secure Document Upload Portal:
+{upload_url}
+
+For any questions, contact HR at {hr_contact_email}.
+
+Regards,
+{company_name} HR & Onboarding Team

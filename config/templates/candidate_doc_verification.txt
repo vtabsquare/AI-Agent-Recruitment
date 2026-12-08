@@ -1,0 +1,23 @@
+version: v1
+subject: Congratulations! You Have Been Selected - Document Verification Required
+---
+Dear {candidate_name},
+
+Congratulations on being selected for the {job_title} ({designation}) position at {company_name} (Application ID: {application_ref})!
+
+To proceed with your onboarding, please upload and submit your verification documents through our secure Candidate Document Portal by {doc_deadline}.
+
+Required Documents:
+- Aadhaar Card
+- 10th / 12th Marksheet
+- Degree / Graduation Certificate
+
+Secure Document Upload Link:
+{upload_url}
+
+Supported formats: PDF, JPG, PNG (max 10 MB per file).
+
+For any questions, please contact HR at {hr_contact_email}.
+
+Warm regards,
+{company_name} HR & Onboarding Team

@@ -1,0 +1,17 @@
+version: v1
+subject: Onboarding Status Update: {status} - {job_title}
+---
+Dear {candidate_name},
+
+Your onboarding status for {job_title} at {company_name} (Application ID: {application_ref}) has been updated.
+
+Current Status : {status}
+Next Steps     : {next_steps}
+
+View your live onboarding status anytime at:
+{portal_url}
+
+For any questions, contact HR/Admin at {hr_contact_email}.
+
+Best regards,
+{company_name} HR & Onboarding Team

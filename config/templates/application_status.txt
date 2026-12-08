@@ -1,0 +1,11 @@
+version: v1-draft
+subject: Your application status - {company_name}
+---
+Dear {candidate_name},
+
+Thank you for your message. Here is the current status of your application(s) with {company_name}:
+
+{status_lines}
+
+Kind regards,
+{company_name} Recruitment Team

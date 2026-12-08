@@ -1,0 +1,29 @@
+version: p4v1
+subject: [{severity}] {company_name} - {headline} - {incident_ref}
+---
+INCIDENT {incident_ref} ({severity}) - human attention required
+
+Environment             : {environment}
+Affected service/agent  : {service}
+Incident type / class   : {incident_type} / {failure_class}
+First observed          : {first_seen} UTC
+Latest occurrence       : {last_seen} UTC  (occurrences: {occurrences})
+Correlation ID          : {correlation_id}
+Affected workflow       : {workflow_ref}
+Recovery attempts       : {attempts}
+Recovery actions        : {actions}
+Current impact          : {impact}
+Processing paused       : {paused}
+
+Sanitized error summary:
+{summary}
+
+Suggested next diagnostic step:
+{next_step}
+
+Activity logs: {logs_url}
+Acknowledge this incident: {ack_url}
+Human acknowledgement required: {ack_required}
+
+Sending this alert does NOT resolve the incident. It stays open until the service is verified healthy or an
+authorized owner closes it. No secrets, tokens, resumes or transcripts are included in this message.

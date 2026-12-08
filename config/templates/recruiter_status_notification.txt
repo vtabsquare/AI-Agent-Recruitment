@@ -1,0 +1,21 @@
+version: v1
+subject: Candidate {updated_status}: {candidate_name} - {job_title} [{application_ref}]
+---
+Dear Recruiter,
+
+This is an automated confirmation that the candidate's status has been updated to {updated_status}.
+
+Candidate Details:
+- Candidate Name   : {candidate_name}
+- Candidate Email  : {candidate_email}
+- Application ID   : {application_ref}
+- Applied Job Role : {job_title}
+- Updated Status   : {updated_status}
+- Joining Date     : {joining_date}
+- Updated At       : {updated_at}
+
+View full application details in the Recruitment Dashboard:
+{dashboard_url}
+
+Regards,
+{company_name} Recruitment System

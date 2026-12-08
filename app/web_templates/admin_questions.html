@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Question Bank – {{ role_title }} – VTAB Square</title>
+  <style>
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f8fafc; color:#0f172a; }
+    header { background:#0f172a; color:#fff; padding:14px 28px; display:flex; justify-content:space-between; align-items:center; }
+    .container { max-width:1180px; margin:24px auto; padding:0 16px; }
+    .card { background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:18px; margin-bottom:18px; }
+    .btn { display:inline-block; background:#2563eb; color:#fff; border:none; border-radius:8px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; }
+    .btn-sec { background:#e2e8f0; color:#0f172a; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; background:#e0e7ff; color:#1e40af; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:9px 10px; border-bottom:1px solid #e2e8f0; vertical-align:top; }
+    input, select, textarea { padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-family:inherit; font-size:13px; }
+  </style>
+</head>
+<body>
+<header>
+  <div><strong>VTAB Square – Common Question Bank</strong> &middot; {{ role_title }} ({{ job_id }}) &middot; v{{ plan.version }}</div>
+  <div style="display:flex;gap:8px;">
+    <a class="btn btn-sec" href="/admin/kb">Back to Admin KB</a>
+    <a class="btn" href="/dashboard">Recruitment Dashboard</a>
+  </div>
+</header>
+<main class="container">
+  <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+    <div>
+      <strong>Common Question Bank Summary (v{{ plan.version }} &middot; {{ plan.approval_status }}):</strong>
+      Total: {{ bank_summary.total }} |
+      Standard: {{ bank_summary.standard_count }} |
+      Practical: {{ bank_summary.practical_count }} |
+      KB Reference Answers: {{ bank_summary.with_reference_answer }} |
+      Coding/SQL: {{ bank_summary.coding_count }} |
+      Basic: {{ bank_summary.difficulty_distribution.BASIC }},
+      Intermediate: {{ bank_summary.difficulty_distribution.INTERMEDIATE }},
+      Advanced: {{ bank_summary.difficulty_distribution.ADVANCED }}
+    </div>
+    <form method="post" action="/admin/kb/{{ job_id }}/questions/regenerate" style="margin:0;">
+      <input type="hidden" name="question_set" value="COMMON" />
+      <button type="submit" class="btn btn-sec" onclick="return confirm('Refresh Common Question Bank? Existing version history will be bumped.');">Refresh Common Bank</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Add Approved Question to {{ role_title }} (Common Question Bank)</h2>
+    <form method="post" action="/admin/kb/{{ job_id }}/questions" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+      <input type="hidden" name="question_set" value="COMMON" />
+      <select name="bank_type">
+        <option value="STANDARD">Standard Technical</option>
+        <option value="PRACTICAL">Practical Scenario</option>
+      </select>
+      <select name="difficulty">
+        <option value="BASIC">Basic</option>
+        <option value="INTERMEDIATE" selected>Intermediate</option>
+        <option value="ADVANCED">Advanced</option>
+      </select>
+      <input name="competency" placeholder="Competency / Skill (e.g. sql)" value="general" />
+      <textarea name="question_text" rows="2" required placeholder="Enter interview question..." style="grid-column:1 / -1;"></textarea>
+      <textarea name="reference_answer" rows="2" placeholder="Optional knowledge-base reference answer (leave blank to auto-generate from KB)..." style="grid-column:1 / -1;"></textarea>
+      <div><button type="submit" class="btn">Add Question (Bumps Version)</button></div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Common Verbal Question Bank ({{ questions|length }} questions)</h2>
+    <table>
+      <thead><tr><th>#</th><th>Type</th><th>Difficulty</th><th>Question &amp; Knowledge-Base Reference Answer</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for q in questions %}
+        <tr>
+          <td>{{ q.sequence }}</td>
+          <td><span class="badge">{{ q.bank_type }}</span></td>
+          <td><span class="badge">{{ q.difficulty }}</span></td>
+          <td>
+            <div style="font-weight:600;">{{ q.question_text }}</div>
+            {% if q.reference_answer %}
+              <div style="margin-top:6px;padding:6px 8px;background:#f8fafc;border-left:3px solid #2563eb;font-size:12px;color:#334155;">
+                <strong>KB Reference Answer:</strong> {{ q.reference_answer }}
+              </div>
+            {% endif %}
+          </td>
+          <td>{{ 'ACTIVE' if q.is_active else 'INACTIVE' }}</td>
+          <td>
+            <form method="post" action="/admin/kb/{{ job_id }}/questions/{{ q.id }}/toggle" style="margin:0;">
+              <button type="submit" class="btn btn-sec" style="padding:4px 10px;font-size:12px;">{{ 'Deactivate' if q.is_active else 'Activate' }}</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Coding &amp; SQL Bank ({{ assessments|length }} tasks)</h2>
+    <table>
+      <thead><tr><th>Title</th><th>Type</th><th>Difficulty</th><th>Languages / Dialects</th></tr></thead>
+      <tbody>
+        {% for ca in assessments %}
+        <tr>
+          <td><strong>{{ ca.title }}</strong></td>
+          <td><span class="badge">{{ ca.question_type }}</span></td>
+          <td><span class="badge">{{ ca.difficulty }}</span></td>
+          <td>{{ ca.supported_languages|join(', ') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</main>
+</body>
+</html>

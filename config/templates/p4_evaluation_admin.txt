@@ -1,0 +1,54 @@
+version: p4v1
+subject: [VTAB Evaluation] {application_ref} - {job_title} - {candidate_name} - action required [{decision_ref}]
+---
+Dear Reviewer,
+
+The Phase 4 Evaluation Agent has completed a rubric-based evaluation of the following live interview.
+The evaluation report (PDF) is attached.
+
+Candidate               : {candidate_name} ({candidate_ref})
+Application             : {application_ref}
+Job / Round             : {job_title} / {round_name}
+Interview session       : {session_ref}
+Interview completed     : {completed_at}
+Rubric                  : {rubric_name} ({rubric_ref} {rubric_version})
+
+Phase 3 live score      : {phase3_score}
+Phase 4 rubric score    : {phase4_score}
+
+Summary:
+{summary}
+
+Missing evidence / warnings:
+{warnings}
+
+AI RECOMMENDATION (ADVISORY ONLY - NOT A FINAL HIRING DECISION): {recommendation}
+
+ACTION REQUIRED - choose one (links are personal, single-use and expire {expires_at} UTC):
+  Approve onboarding (you will be asked to confirm the onboarding details):
+    {approve_url}
+  Decline onboarding:
+    {decline_url}
+  Request further review:
+    {review_url}
+  Request clarification:
+    {clarify_url}
+
+View the report on the Recruitment Dashboard: {dashboard_url}
+
+Or reply to this email with the token line kept and ONE decision line:
+  DECISION: APPROVE_ONBOARDING | DECLINE_ONBOARDING | REQUEST_REVIEW | REQUEST_CLARIFICATION
+  NOTE: <optional internal note>
+For APPROVE_ONBOARDING by email also add one line per detail, e.g.
+  START_DATE: 2027-01-04
+  WORK_LOCATION: Chennai office (hybrid)
+  REPORTING_CONTACT: Name, Engineering Manager
+  REQUIRED_DOCUMENTS: ID proof; degree certificates; relieving letter
+  ONBOARDING_INSTRUCTIONS: ...
+  DOCUMENT_SUBMISSION_METHOD: ...
+  CONTACT_EMAIL: hr@example.com
+  RESPONSE_DEADLINE: (optional)
+
+EVAL-DECISION-TOKEN: {email_token}
+
+No onboarding email is sent to the candidate until an authorized reviewer approves it.

@@ -1,0 +1,18 @@
+version: v1
+subject: Congratulations! You Have Been Selected
+---
+Dear {candidate_name},
+
+Congratulations! We are delighted to inform you that you have been selected for the {job_title} position at {company_name} (Application ID: {application_ref}).
+
+Your interview performance and skills stood out to our hiring team, and we are excited to welcome you to the next stage of joining {company_name}.
+
+Our HR team will initiate your formal onboarding process shortly and send you the onboarding details and document verification checklist.
+
+You can track your live onboarding status anytime at:
+{portal_url}
+
+For any questions, please reach out to {hr_contact_email}.
+
+Warm regards,
+{company_name} Recruitment Team

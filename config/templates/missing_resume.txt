@@ -1,0 +1,13 @@
+version: v1-draft
+subject: Action needed: please send your resume - {company_name}
+---
+Dear {candidate_name},
+
+Thank you for contacting {company_name}. We could not find a resume attached to your email.
+
+Please reply to this email with your resume attached as a PDF, DOC or DOCX file (maximum {max_mb} MB).
+
+Reference: {application_ref}
+
+Kind regards,
+{company_name} Recruitment Team

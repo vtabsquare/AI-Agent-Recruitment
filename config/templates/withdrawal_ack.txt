@@ -1,0 +1,11 @@
+version: v1-draft
+subject: Your application has been withdrawn - {company_name}
+---
+Dear {candidate_name},
+
+As requested, we have withdrawn your application{job_suffix} (reference {application_ref}). We will not process it further.
+
+Thank you for your interest in {company_name}.
+
+Kind regards,
+{company_name} Recruitment Team

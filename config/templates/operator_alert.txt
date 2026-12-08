@@ -1,0 +1,6 @@
+version: v1
+subject: [VTAB Agent ALERT] {title}
+---
+{body}
+
+(This alert was generated automatically by the recruitment agent.)

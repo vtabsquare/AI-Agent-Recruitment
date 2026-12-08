@@ -1,0 +1,31 @@
+version: v1
+subject: Welcome to {company_name} - Onboarding Initiated ({job_title})
+---
+Dear {candidate_name},
+
+Congratulations once again and welcome to {company_name}! Your onboarding process for the {job_title} position (Application ID: {application_ref}) has now been initiated.
+
+1. Job Role & Designation
+- Role / Designation : {job_title}
+- Status             : Onboarding Initiated
+
+2. Company Onboarding Information
+- Our HR & Admin team will guide you through document verification, orientation, and joining formalities.
+
+3. Required Documents & Verification Details
+Please keep scanned copies of the following documents ready for verification:
+- Government-issued Photo ID (Aadhaar / Passport / PAN)
+- Educational Certificates & Marksheets
+- Experience / Relieving Letters (if applicable)
+- Passport-size Photograph
+
+4. Next Steps & Joining Formalities
+- Submit your verification documents by replying to this email or through the instructions shared by HR.
+- Our team will verify your documents and confirm your joining schedule.
+- Track your live progress anytime here: {portal_url}
+
+5. HR / Admin Contact Information
+- Email: {hr_contact_email}
+
+Warm regards,
+{company_name} HR & Onboarding Team

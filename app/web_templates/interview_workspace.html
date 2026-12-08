@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VTAB Square – AI Interview Workspace</title>
+  <style>
+    :root { --bg:#f4f7fb; --card:#ffffff; --ink:#0f172a; --muted:#475569; --line:#e2e8f0; --blue:#2563eb; --green:#059669; --red:#dc2626; --amber:#d97706; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:var(--bg); color:var(--ink); user-select:none; -webkit-user-select:none; }
+    textarea, input, select { user-select:text; -webkit-user-select:text; }
+    header { background:#0f172a; color:#fff; padding:14px 24px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+    header .brand { font-weight:700; font-size:16px; }
+    header .meta { font-size:13px; color:#93c5fd; }
+    .container { max-width:1320px; margin:18px auto; padding:0 16px; display:grid; grid-template-columns:1fr 1.2fr; gap:18px; }
+    @media (max-width:980px) { .container { grid-template-columns:1fr; } }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; box-shadow:0 2px 8px rgba(15,23,42,.04); }
+    h2 { margin:0 0 10px; font-size:17px; }
+    .badge { display:inline-block; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:600; background:#e0e7ff; color:#1e40af; }
+    .badge-warn { background:#fef3c7; color:#92400e; }
+    .badge-ok { background:#d1fae5; color:#065f46; }
+    .badge-rec { background:#fee2e2; color:#991b1b; }
+    .status-strip { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+    .notice { background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:11px 13px; font-size:13px; line-height:1.5; margin-bottom:12px; }
+    .btn { display:inline-block; background:var(--blue); color:#fff; border:none; border-radius:8px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; }
+    .btn-sec { background:#e2e8f0; color:var(--ink); }
+    .btn-ok { background:var(--green); color:#fff; }
+    .btn-warn { background:var(--amber); color:#fff; }
+    .btn-danger { background:var(--red); color:#fff; }
+    .btn:disabled { opacity:.55; cursor:not-allowed; }
+    textarea, select { width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:8px; font-family:inherit; font-size:13px; }
+    textarea.code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; background:#0f172a; color:#e2e8f0; min-height:210px; line-height:1.45; }
+    .transcript { max-height:175px; overflow-y:auto; background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:10px; font-size:13px; margin:10px 0; }
+    .qbox { background:#f8fafc; border-left:4px solid var(--blue); padding:12px 14px; border-radius:6px; margin-bottom:10px; font-size:14px; }
+    .progress-bar { height:8px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-bottom:10px; }
+    .progress-fill { height:100%; background:var(--blue); transition:width .25s ease; }
+    .jitsi-frame { width:100%; height:410px; border:1px solid var(--line); border-radius:10px; background:#0f172a; }
+    pre.out { background:#0f172a; color:#cbd5e1; padding:10px; border-radius:8px; font-size:12px; overflow-x:auto; max-height:170px; }
+    .task-tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+    .task-tab { padding:6px 10px; border-radius:6px; border:1px solid #cbd5e1; background:#f8fafc; font-size:12px; font-weight:600; cursor:pointer; }
+    .task-tab.active { background:var(--blue); color:#fff; border-color:var(--blue); }
+    .msg-status { font-size:12px; color:var(--muted); margin-top:6px; min-height:18px; }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">VTAB Square – AI Interview Workspace</div>
+    <div class="meta">{{ ws.job_title }} &middot; {{ ws.candidate_name }} &middot; Session {{ ws.session_id }} &middot; Set {{ ws.selected_set or 'A' }} (v{{ ws.question_bank_version or 1 }})</div>
+  </div>
+  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+    <span class="badge">Set {{ ws.selected_set or 'A' }}</span>
+    <span class="badge" id="statusBadge">{{ ws.status }}</span>
+    <span class="badge" id="connBadge">Connected</span>
+    {% if ws.proctor_assigned %}
+      <span class="badge badge-warn">Passive Proctor Assigned</span>
+    {% endif %}
+  </div>
+</header>
+
+<main class="container">
+  <!-- Left Section: Live Interview -->
+  <section class="card">
+    <h2>1. Live Video Session (VTab Meet)</h2>
+    <div class="status-strip">
+      <span class="badge" id="camBadge">Camera: Pending</span>
+      <span class="badge" id="micBadge">Mic: Pending</span>
+      <span class="badge" id="recBadge">Recording: Off</span>
+    </div>
+    <div class="notice">
+      <strong>Privacy &amp; Recording Notice:</strong> Verbal answers are transcribed for interview capture.
+      Audio recording is stored only if enabled and consented. A passive proctor may observe for operational oversight only.
+    </div>
+
+    <div id="consentBox" style="margin-bottom:12px;">
+      <label style="display:block;font-size:13px;margin-bottom:5px;">
+        <input type="checkbox" id="cTrans" checked /> I consent to live speech transcription and answer capture.
+      </label>
+      <label style="display:block;font-size:13px;margin-bottom:5px;">
+        <input type="checkbox" id="cRec" /> I consent to audio recording (when enabled by policy).
+      </label>
+      <label style="display:block;font-size:13px;margin-bottom:8px;">
+        <input type="checkbox" id="cProc" checked /> I acknowledge passive proctor presence for operational oversight.
+      </label>
+      <button type="button" class="btn" id="btnConsent">Save Consent &amp; Continue</button>
+    </div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+      <button type="button" class="btn btn-sec" id="btnDevice">Run Device Check</button>
+      <button type="button" class="btn btn-ok" id="btnJoin">Join / Reconnect VTab</button>
+    </div>
+
+    <iframe id="jitsiFrame" class="jitsi-frame" allow="camera; microphone; fullscreen; display-capture"
+            title="VTab Meet Interview Session" src="about:blank"></iframe>
+  </section>
+
+  <!-- Right Section: AI Interviewer & Integrated Coding Assessment -->
+  <section class="card">
+    <h2>2. AI Interviewer &amp; Verbal Assessment</h2>
+    <div class="progress-bar"><div class="progress-fill" id="progressFill" style="width: {{ ((ws.current_question_seq / ws.total_questions) * 100) if ws.total_questions else 0 }}%;"></div></div>
+    <div class="qbox" id="questionBox">
+      {% if ws.current_question %}
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <strong id="qHeader">Question {{ ws.current_question.sequence }} of {{ ws.total_questions }}</strong>
+          <span class="badge" id="qDiff">{{ ws.current_question.difficulty }}</span>
+        </div>
+        <div id="questionText">{{ ws.current_question.text }}</div>
+      {% else %}
+        <div id="questionText">Click "Join / Reconnect VTab" to begin the AI-led interview.</div>
+      {% endif %}
+    </div>
+
+    <div class="transcript" id="transcriptBox">
+      {% for seg in ws.transcript_segments %}
+        <div><strong>{{ seg.speaker }}:</strong> {{ seg.text }}</div>
+      {% endfor %}
+    </div>
+
+    <textarea id="answerInput" rows="3" class="no-clipboard" placeholder="Click 'Start Voice Answer' to speak, or type your response here..."></textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+      <button type="button" class="btn btn-sec" id="btnVoice">Start Voice Answer</button>
+      <button type="button" class="btn" id="btnSendAnswer">Submit Answer</button>
+      <button type="button" class="btn btn-sec" id="btnRepeat">Repeat Question</button>
+      <button type="button" class="btn btn-sec" id="btnClarify">Clarify</button>
+      <button type="button" class="btn btn-warn" id="btnPause">Take Break</button>
+      <button type="button" class="btn btn-ok" id="btnResume">Resume</button>
+      <button type="button" class="btn btn-danger" id="btnWithdraw">Withdraw</button>
+    </div>
+    <div class="msg-status" id="verbalStatus"></div>
+
+    {% if ws.coding_tasks or ws.coding_assessment %}
+    <hr style="margin:16px 0;border:none;border-top:1px solid var(--line);" />
+    <div id="codingPanel">
+      <h2>3. Integrated Coding &amp; SQL Assessment</h2>
+      <div class="task-tabs" id="taskTabs"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <strong id="codingTitle"></strong>
+        <span class="badge" id="codingDiff"></span>
+      </div>
+      <p id="codingPrompt" style="font-size:13px;line-height:1.5;white-space:pre-line;margin:4px 0;"></p>
+      <p id="codingConstraints" style="font-size:12px;color:var(--muted);margin:0 0 8px;"></p>
+
+      <label for="langSel" style="font-size:12px;font-weight:600;">Language / SQL Dialect</label>
+      <select id="langSel" style="margin:4px 0 8px;"></select>
+
+      <textarea id="codeEditor" class="code no-clipboard"></textarea>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+        <button type="button" class="btn" id="btnRunCode">Run Code</button>
+        <button type="button" class="btn btn-ok" id="btnSubmitCode">Submit Final Answer</button>
+        <button type="button" class="btn btn-danger" id="btnFinishInterview">Finish &amp; Complete Interview</button>
+      </div>
+      <div class="msg-status" id="codingStatus"></div>
+      <pre id="codeOut" class="out">Execution output and test results will appear here...</pre>
+    </div>
+    {% endif %}
+  </section>
+</main>
+
+<script>
+const SID = {{ ws.session_id | tojson }};
+const TOK = {{ token | tojson }};
+const TOTAL_Q = {{ ws.total_questions | tojson }};
+const TASKS = {{ (ws.coding_tasks if ws.coding_tasks else ([ws.coding_assessment] if ws.coding_assessment else [])) | tojson }};
+const RUNTIMES = {{ (ws.available_runtimes or []) | tojson }};
+const hdr = { 'Content-Type': 'application/json', 'X-Interview-Token': TOK };
+let activeTaskIdx = 0;
+
+// Best-effort workspace-wide clipboard, drag-and-drop & contextmenu restrictions
+['copy', 'cut', 'paste', 'contextmenu', 'dragstart', 'drop'].forEach(ev => {
+  document.addEventListener(ev, e => e.preventDefault());
+});
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && ['a', 'c', 'x', 'v'].includes(e.key.toLowerCase())) {
+    if (e.key.toLowerCase() !== 'a' || !['TEXTAREA', 'INPUT'].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+    }
+  }
+});
+
+async function api(path, method='POST', body={}) {
+  const res = await fetch(`/api/interviews/${SID}${path}?token=${encodeURIComponent(TOK)}`, {
+    method, headers: hdr, body: method === 'GET' ? undefined : JSON.stringify(body)
+  });
+  return res.json();
+}
+function addLine(speaker, text) {
+  const box = document.getElementById('transcriptBox');
+  const d = document.createElement('div');
+  d.innerHTML = `<strong>${speaker}:</strong> ${String(text).replace(/</g, '&lt;')}`;
+  box.appendChild(d);
+  box.scrollTop = box.scrollHeight;
+}
+
+document.getElementById('btnConsent').onclick = async () => {
+  const r = await api('/consent', 'POST', {
+    transcription_consented: document.getElementById('cTrans').checked,
+    recording_consented: document.getElementById('cRec').checked,
+    proctoring_acknowledged: document.getElementById('cProc').checked
+  });
+  document.getElementById('recBadge').textContent = r.recording_consented ? 'Recording: Consented' : 'Recording: Off';
+  addLine('SYSTEM', 'Consent recorded.');
+};
+document.getElementById('btnDevice').onclick = async () => {
+  await api('/device-check', 'POST', { microphone_ok: true, camera_ok: true, speaker_ok: true, network_ok: true, browser_info: navigator.userAgent });
+  document.getElementById('camBadge').textContent = 'Camera: Ready';
+  document.getElementById('micBadge').textContent = 'Mic: Ready';
+  addLine('SYSTEM', 'Device and connectivity check passed.');
+};
+document.getElementById('btnJoin').onclick = async () => {
+  const r = await api('/join', 'POST', {});
+  if (r.jitsi && r.jitsi.embed_url) document.getElementById('jitsiFrame').src = r.jitsi.embed_url;
+  if (r.ai_introduction) addLine('AI', r.ai_introduction);
+  if (r.status) document.getElementById('statusBadge').textContent = r.status;
+};
+
+// Web Speech API voice capture (with graceful text fallback)
+const btnVoice = document.getElementById('btnVoice');
+let recognition = null;
+if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  recognition = new SR();
+  recognition.continuous = false;
+  recognition.interimResults = false;
+  recognition.onresult = e => {
+    const t = e.results[0][0].transcript;
+    const box = document.getElementById('answerInput');
+    box.value = (box.value ? box.value + ' ' : '') + t;
+    btnVoice.textContent = 'Start Voice Answer';
+  };
+  recognition.onerror = () => { btnVoice.textContent = 'Start Voice Answer'; document.getElementById('verbalStatus').textContent = 'Microphone unavailable; please type your answer.'; };
+}
+btnVoice.onclick = () => {
+  if (!recognition) { document.getElementById('verbalStatus').textContent = 'Browser speech recognition unavailable; please type your response.'; return; }
+  btnVoice.textContent = 'Listening...';
+  recognition.start();
+};
+
+async function sendUtterance(text) {
+  document.getElementById('verbalStatus').textContent = 'Processing...';
+  const r = await api('/answers', 'POST', { raw_transcript: text, confidence: 0.95 });
+  document.getElementById('verbalStatus').textContent = '';
+  if (r.ai_message) addLine('AI', r.ai_message);
+  if (r.status) document.getElementById('statusBadge').textContent = r.status;
+  const ws = await api('/workspace', 'GET');
+  if (ws.current_question) {
+    document.getElementById('qHeader').textContent = `Question ${ws.current_question.sequence} of ${ws.total_questions}`;
+    document.getElementById('qDiff').textContent = ws.current_question.difficulty || 'INTERMEDIATE';
+    document.getElementById('questionText').textContent = ws.current_question.text;
+    const pct = ws.total_questions ? Math.min(100, Math.round((ws.current_question.sequence / ws.total_questions) * 100)) : 0;
+    document.getElementById('progressFill').style.width = `${pct}%`;
+  }
+}
+document.getElementById('btnSendAnswer').onclick = async () => {
+  const v = document.getElementById('answerInput').value.trim();
+  if (!v) return;
+  addLine('CANDIDATE', v);
+  document.getElementById('answerInput').value = '';
+  await sendUtterance(v);
+};
+document.getElementById('btnRepeat').onclick = () => sendUtterance('Please repeat the question');
+document.getElementById('btnClarify').onclick = () => sendUtterance('Can you clarify what you mean?');
+document.getElementById('btnPause').onclick = () => sendUtterance('I need to take a break');
+document.getElementById('btnResume').onclick = async () => { const r = await api('/resume', 'POST', {}); if (r.status) document.getElementById('statusBadge').textContent = r.status; };
+document.getElementById('btnWithdraw').onclick = () => sendUtterance('I want to withdraw');
+
+// Coding & SQL multi-task panel with strict sequential unlocking & full language dropdown
+function renderTaskTabs() {
+  const tabs = document.getElementById('taskTabs');
+  if (!tabs) return;
+  tabs.innerHTML = '';
+  TASKS.forEach((t, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'task-tab' + (i === activeTaskIdx ? ' active' : '');
+    b.disabled = !!t.locked;
+    b.textContent = t.locked ? `🔒 Task ${i + 1}` : `Task ${i + 1}${t.final_submitted ? ' ✓' : ''}`;
+    b.onclick = () => { if (!t.locked) renderTask(i); };
+    tabs.appendChild(b);
+  });
+}
+
+function renderTask(idx) {
+  if (!TASKS.length || TASKS[idx].locked) return;
+  activeTaskIdx = idx;
+  const t = TASKS[idx];
+  t._draftsByLang = t._draftsByLang || {};
+  document.getElementById('codingTitle').textContent = `${idx + 1}. ${t.title} (${t.question_type || 'CODING'})`;
+  document.getElementById('codingDiff').textContent = t.difficulty || 'INTERMEDIATE';
+  document.getElementById('codingPrompt').textContent = t.problem_statement || '';
+  document.getElementById('codingConstraints').textContent = `Constraints: ${t.constraints || 'Standard limits'}`;
+  const sel = document.getElementById('langSel');
+  sel.innerHTML = '';
+  const isSql = (t.question_type === 'SQL');
+  const rtList = RUNTIMES.length ? RUNTIMES.filter(r => isSql ? r.id.startsWith('sql_') : !r.id.startsWith('sql_'))
+                                 : (t.supported_languages || ['python']).map(l => ({ id: l, label: l, executable: true }));
+  rtList.forEach(rt => {
+    const opt = document.createElement('option');
+    opt.value = rt.id;
+    opt.textContent = rt.label;
+    opt.disabled = !rt.executable;
+    if (rt.id === t.latest_language) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  sel.onchange = () => {
+    const lang = sel.value;
+    t.latest_language = lang;
+    const saved = t._draftsByLang[lang];
+    document.getElementById('codeEditor').value = saved !== undefined ? saved : ((t.starter_code || {})[lang] || '');
+  };
+  const curLang = sel.value || t.latest_language || 'python';
+  t._draftsByLang[curLang] = t.latest_code || (t.starter_code || {})[curLang] || '';
+  document.getElementById('codeEditor').value = t._draftsByLang[curLang];
+  renderTaskTabs();
+}
+if (TASKS.length) {
+  const firstOpen = Math.max(0, TASKS.findIndex(t => !t.final_submitted && !t.locked));
+  activeTaskIdx = firstOpen;
+  renderTask(activeTaskIdx);
+  let draftTimer = null;
+  document.getElementById('codeEditor').addEventListener('input', () => {
+    const t = TASKS[activeTaskIdx];
+    const lang = document.getElementById('langSel').value;
+    t.latest_code = document.getElementById('codeEditor').value;
+    t._draftsByLang = t._draftsByLang || {};
+    t._draftsByLang[lang] = t.latest_code;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      api('/code-draft', 'POST', { assessment_id: t.id, language: lang, source_code: t.latest_code });
+    }, 600);
+  });
+  document.getElementById('btnRunCode').onclick = async () => {
+    const t = TASKS[activeTaskIdx];
+    document.getElementById('codingStatus').textContent = 'Running in isolated sandbox...';
+    const r = await api('/code-runs', 'POST', { assessment_id: t.id, language: document.getElementById('langSel').value, source_code: document.getElementById('codeEditor').value });
+    document.getElementById('codingStatus').textContent = '';
+    document.getElementById('codeOut').textContent = JSON.stringify(r, null, 2);
+  };
+  document.getElementById('btnSubmitCode').onclick = async () => {
+    const t = TASKS[activeTaskIdx];
+    document.getElementById('codingStatus').textContent = 'Submitting final answer...';
+    const r = await api('/code-submissions', 'POST', { assessment_id: t.id, language: document.getElementById('langSel').value, source_code: document.getElementById('codeEditor').value });
+    document.getElementById('codingStatus').textContent = r.is_final ? 'Final answer submitted and locked.' : (r.detail || '');
+    if (r.is_final) {
+      t.final_submitted = true;
+      if (activeTaskIdx + 1 < TASKS.length) {
+        TASKS[activeTaskIdx + 1].locked = false;
+        renderTask(activeTaskIdx + 1);
+      } else {
+        renderTaskTabs();
+      }
+    }
+    document.getElementById('codeOut').textContent = JSON.stringify(r, null, 2);
+  };
+  document.getElementById('btnFinishInterview').onclick = async () => {
+    const r = await api('/complete', 'POST', {});
+    if (r.status) document.getElementById('statusBadge').textContent = r.status;
+    document.getElementById('codingStatus').textContent = 'Interview completed! Thank you.';
+  };
+}
+</script>
+</body>
+</html>

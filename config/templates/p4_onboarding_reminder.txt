@@ -1,0 +1,15 @@
+version: p4v1
+subject: Reminder: {company_name} onboarding invitation - {role_title} [{onboarding_ref}]
+---
+Dear {candidate_name},
+
+We are following up on the onboarding invitation previously sent to you. Please let us know whether you would like
+to proceed or if you have any questions. If you have already responded, please disregard this reminder.
+
+You can simply reply to this email with "I ACCEPT" or "I DECLINE", or send us your question.
+Contact: {contact_email}
+
+Kind regards,
+{company_name} Talent Acquisition
+
+Reference: {onboarding_ref}

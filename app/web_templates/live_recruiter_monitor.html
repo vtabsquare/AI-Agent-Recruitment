@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Recruiters Screen 2 – Question Checklist &amp; Audit Trail</title>
+  {% include "_live_common.html" %}
+  <style>
+    .top-split{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;margin-bottom:16px;min-width:640px}
+    .split-scroll{overflow-x:auto}
+    .qrow{display:grid;grid-template-columns:24px 24px 40px 1fr auto;gap:8px;align-items:start;padding:10px 12px;border-bottom:1px solid var(--line)}
+    .qrow.active{background:#fff7ed;border-left:4px solid var(--orange)}
+    .qrow input{width:18px;height:18px;margin-top:2px;cursor:pointer;accent-color:var(--green)}
+    .qrow .idx{font-weight:800;color:var(--muted)}
+    .qrow.checked .txt{color:var(--muted)}
+    .list{max-height:420px;overflow:auto}
+    .filters{display:flex;gap:6px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line)}
+    .filters button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer}
+    .filters button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+    .ev{padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px}
+    .ev .act{font-weight:800}
+    .ev.Proctoring .act{color:var(--red)} .ev.Questions .act{color:var(--orange2)} .ev.Answers\ \&\ Scores .act{color:var(--blue)}
+    .ev .det{color:var(--muted);font-size:12px;margin-top:2px}
+    .new{animation:flash 1.5s}
+    @keyframes flash{from{background:#fef9c3}to{background:transparent}}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <div class="brand">{{ company }} · Recruiter · Screen 2 – Question Checklist &amp; Audit Trail</div>
+      <div style="display:flex;align-items:center;gap:12px;margin-top:6px;">
+        <span class="screen-badge">Recruiters Screen</span>
+        <div class="meta" id="meta"></div>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <a class="btn btn-ghost btn-sm" href="{{ screen1_url }}" target="vtab-screen1-{{ session_id }}" rel="opener">Screen 1</a>
+      <span id="statusPill" class="pill sched"></span>
+      <div class="monitor"><span class="lbl">Live Monitoring</span><span id="tabCount" class="small" style="color:#fca5a5"></span></div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div id="alertBanner" class="banner"></div>
+    <div class="card" style="margin-bottom:14px;">
+      <h3><span>Question Selection &amp; Live Checklist</span><span class="small muted" id="progress"></span></h3>
+      <div style="padding:8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="small muted">Select Verbal &amp; Coding questions independently for the interview, and tick asked questions during the call.</span>
+        <button class="btn btn-orange btn-sm" id="confirmSelBtn">Confirm Question Selection</button>
+      </div>
+    </div>
+    <div class="split-scroll">
+      <div class="top-split" id="topSplit">
+        <div class="card">
+          <h3><span>VERBAL QUESTIONS</span><span class="small muted" id="verbalCount"></span></h3>
+          <div id="verbalHeader" style="padding:8px 14px;background:#f8fafc;border-bottom:1px solid var(--line);"></div>
+          <div class="list" id="verbalList"></div>
+        </div>
+        <div class="card">
+          <h3><span>CODING QUESTIONS</span><span class="small muted" id="codingCount"></span></h3>
+          <div id="codingHeader" style="padding:8px 14px;background:#f8fafc;border-bottom:1px solid var(--line);"></div>
+          <div class="list" id="codingList"></div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h3><span>Audit trail</span><span class="small muted" id="auditCount"></span></h3>
+      <div class="filters" id="filters">
+        <button data-f="All" class="on">All</button><button data-f="Questions">Questions</button>
+        <button data-f="Answers & Scores">Answers &amp; Scores</button><button data-f="Proctoring">Proctoring</button>
+        <button data-f="Meeting">Meeting</button>
+      </div>
+      <div class="list" id="audit" style="max-height:320px;"></div>
+      <div id="reportBox" style="padding:12px 16px;"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  const L = window.LIVE, $ = (id) => document.getElementById(id), esc = L.esc;
+  let state = {{ state_json|safe }};
+  let filter = "All";
+  const LABELS = { QUESTION_LAUNCHED: "Question Launched", QUESTION_CHECKED: "Question Checked", QUESTION_UNCHECKED: "Question Unchecked",
+    ANSWER_SUBMITTED: "Candidate Answer Submitted", VOICE_RECORDING_UPLOADED: "Voice Recording Uploaded", AI_SCORE_COMPUTED: "AI Score Recorded",
+    ANSWER_REVIEWED: "Recruiter Review Saved", TAB_SWITCH_WARNING: "Tab-Switch Warning", TAB_SWITCH_VIOLATION: "Tab-Switch Violation",
+    PROCTOR_AUTO_TERMINATED: "Auto-Terminated (Proctoring)", MEETING_STARTED: "Meeting Started (Live)", MEETING_ENDED: "Meeting Ended (Live Ended)",
+    PARTICIPANT_JOINED: "Participant Joined", PARTICIPANT_LEFT: "Participant Left", HAND_RAISED: "Hand Raised", HAND_LOWERED: "Hand Lowered",
+    REPORT_GENERATED: "AI Evaluation Report Generated" };
+
+  function qIndex(qid) { const q = (state.questions || []).find((x) => x.question_id === qid); return q ? `Q${q.order_index}` : ""; }
+
+  function describe(e) {
+    const d = e.details || {};
+    switch (e.action) {
+      case "AI_SCORE_COMPUTED": return `${d.semantic_match_pct}% match → ${d.result}, ${d.score_out_of_10}/10 (${d.evaluation_mode})`;
+      case "TAB_SWITCH_WARNING": case "TAB_SWITCH_VIOLATION": return `${d.source_event} · count ${d.violation_count}/${d.limit}`;
+      case "QUESTION_LAUNCHED": return d.prompt_summary || "";
+      case "ANSWER_SUBMITTED": return `${d.source} answer${d.chars ? ` · ${d.chars} chars` : ""}`;
+      case "ANSWER_REVIEWED": return `AI ${d.ai_score_out_of_10}/10 preserved${d.override_score != null ? ` · override ${d.override_score}/10` : ""}${d.note ? ` · “${d.note}”` : ""}`;
+      case "REPORT_GENERATED": return `${d.total_score}/${d.max_score} · ${d.recommendation}`;
+      case "MEETING_ENDED": return d.reason || "";
+      default: return "";
+    }
+  }
+
+  function renderHeader() {
+    $("meta").innerHTML = `Candidate: <b>${esc(state.candidate_name)}</b> · ${esc(state.job_title)} · Session ${esc(state.session_id)}`;
+    L.statusPill($("statusPill"), state.meeting_status);
+    $("tabCount").textContent = state.tab_switch_count ? `⚠ ${state.tab_switch_count} tab switch${state.tab_switch_count > 1 ? "es" : ""}` : "";
+  }
+
+  function renderList() {
+    const qs = state.questions || [], activeId = state.active_question && state.active_question.question_id;
+    const verbal = qs.filter((q) => (q.question_mode || "VERBAL") !== "CODING");
+    const coding = qs.filter((q) => (q.question_mode || "VERBAL") === "CODING");
+    const selV = verbal.filter((q) => q.is_selected !== false).length;
+    const selC = coding.filter((q) => q.is_selected !== false).length;
+    $("progress").textContent = `Selected Verbal: ${selV} · Selected Coding: ${selC} · Total Selected: ${selV + selC} · Asked: ${qs.filter((q) => q.recruiter_checked).length}/${qs.length}`;
+    $("verbalCount").textContent = `Total: ${verbal.length} (${selV} selected)`;
+    $("codingCount").textContent = `Total: ${coding.length} (${selC} selected)`;
+
+    const renderRows = (items, sectionKey) => items.map((q) => {
+      const isCoding = (q.question_mode || "VERBAL") === "CODING";
+      return `<div class="qrow ${q.question_id === activeId ? "active" : ""} ${q.recruiter_checked ? "checked" : ""}" style="grid-template-columns:24px 24px 40px 1fr auto;">
+        <input type="checkbox" class="sel-q" data-sel="${esc(q.question_id)}" data-sec="${sectionKey}" ${q.is_selected !== false ? "checked" : ""} title="Include in interview">
+        <input type="checkbox" data-q="${esc(q.question_id)}" ${q.recruiter_checked ? "checked" : ""} title="Mark as asked">
+        <span class="idx">Q${q.order_index}.</span>
+        <div><div class="txt">${esc(q.prompt)}</div>
+          <div style="margin-top:4px"><span class="tag ${esc(q.difficulty)}">${esc(q.difficulty)}</span>
+          ${isCoding && q.programming_language ? `<span class="tag" style="background:#ecfeff;color:#155e75">${esc(q.programming_language)}</span>` : ""}
+          <span class="small muted">${esc(q.category)}</span>
+          ${q.answer && q.answer.score_out_of_10 != null ? ` <span class="res ${esc(q.answer.result)}" style="padding:1px 7px;font-size:11px">${esc(q.answer.result)} ${q.answer.score_out_of_10}/10</span>` : ""}</div></div>
+        <span class="st ${esc(q.live_status)}">${esc(q.live_status.charAt(0) + q.live_status.slice(1).toLowerCase())}</span>
+      </div>`;
+    }).join("") || `<div class="ev muted">No questions in this section.</div>`;
+
+    $("verbalHeader").innerHTML = `<label class="small" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;">
+      <input type="checkbox" class="sel-all" data-sec="VERBAL" ${verbal.length && selV === verbal.length ? "checked" : ""}> Select All Verbal Questions</label>`;
+    $("codingHeader").innerHTML = `<label class="small" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;">
+      <input type="checkbox" class="sel-all" data-sec="CODING" ${coding.length && selC === coding.length ? "checked" : ""}> Select All Coding Questions</label>`;
+    $("verbalList").innerHTML = renderRows(verbal, "VERBAL");
+    $("codingList").innerHTML = renderRows(coding, "CODING");
+
+    document.querySelectorAll(".sel-all").forEach((cb) => cb.onchange = () => {
+      const sec = cb.dataset.sec;
+      qs.forEach((q) => { if (((q.question_mode || "VERBAL") === "CODING" ? "CODING" : "VERBAL") === sec) q.is_selected = cb.checked; });
+      renderList();
+    });
+    document.querySelectorAll(".sel-q").forEach((cb) => cb.onchange = () => {
+      const q = qs.find((x) => x.question_id === cb.dataset.sel);
+      if (q) q.is_selected = cb.checked;
+      renderList();
+    });
+    document.querySelectorAll("[data-q]").forEach((cb) => cb.onchange = async () => {
+      cb.disabled = true;
+      try { await L.api(`/questions/${encodeURIComponent(cb.dataset.q)}/check`, { method: "POST", body: { checked: cb.checked } }); }
+      catch (e) { cb.checked = !cb.checked; L.toast(e.message); }
+      cb.disabled = false;
+    });
+  }
+  $("confirmSelBtn").onclick = async () => {
+    const ids = (state.questions || []).filter((q) => q.is_selected !== false).map((q) => q.question_id);
+    try {
+      await L.api("/select-questions", { method: "POST", body: { question_ids: ids } });
+      L.toast(`Confirmed ${ids.length} selected question(s) for Screen 1.`);
+    } catch (e) { L.toast(e.message); }
+  };
+
+  function auditHtml(e, fresh) {
+    return `<div class="ev ${esc(e.category)} ${fresh ? "new" : ""}">
+      <div style="display:flex;justify-content:space-between;gap:8px"><span class="act">${esc(LABELS[e.action] || e.action)} ${e.question_id ? `<span class="tag">${esc(qIndex(e.question_id))}</span>` : ""}</span>
+      <span class="small">${L.fmtTime(e.created_at)}</span></div>
+      <div class="det">${esc(e.actor_role)} · ${esc(e.actor)}${describe(e) ? " · " + esc(describe(e)) : ""}</div></div>`;
+  }
+  function renderAudit() {
+    const items = (state.audit || []).filter((e) => filter === "All" || e.category === filter).slice().reverse();
+    $("audit").innerHTML = items.map((e) => auditHtml(e, false)).join("") || `<div class="ev muted">No events yet.</div>`;
+    $("auditCount").textContent = `${(state.audit || []).length} events`;
+  }
+  function renderReport() {
+    const r = state.report;
+    $("reportBox").innerHTML = r ? `<div class="banner warn" style="display:block">📄 Final report: <b>${r.summary.total_score}/${r.summary.max_score}
+      (${r.summary.overall_pct}%) – ${esc(r.summary.recommendation)}</b> &nbsp;<a href="${esc(r.pdf_url)}" target="_blank">Download PDF</a></div>` : "";
+  }
+  function render() { renderHeader(); renderList(); renderAudit(); renderReport(); }
+
+  $("filters").onclick = (ev) => {
+    const b = ev.target.closest("button"); if (!b) return;
+    filter = b.dataset.f; document.querySelectorAll("#filters button").forEach((x) => x.classList.toggle("on", x === b)); renderAudit();
+  };
+
+  function onEvent(type, d) {
+    const q = d.question_id ? (state.questions || []).find((x) => x.question_id === d.question_id) : null;
+    if (type === "AUDIT_EVENT") {
+      if ((state.audit || []).some((e) => e.event_id === d.event_id)) return;
+      (state.audit = state.audit || []).push(d);
+      if (filter === "All" || d.category === filter) {
+        const box = $("audit"); if (box.querySelector(".muted") && box.children.length === 1) box.innerHTML = "";
+        box.insertAdjacentHTML("afterbegin", auditHtml(d, true));
+      }
+      $("auditCount").textContent = `${state.audit.length} events`;
+    } else if (type === "MEETING_STATUS_CHANGED") { state.meeting_status = d.status; renderHeader(); }
+    else if (type === "QUESTION_LAUNCHED") {
+      state.active_question = d; if (q && q.live_status === "PENDING") q.live_status = "LAUNCHED";
+      if (state.meeting_status === "SCHEDULED") state.meeting_status = "LIVE";
+      renderHeader(); renderList();
+    } else if (type === "ANSWER_SUBMITTED" || type === "ANSWER_EVALUATED") {
+      if (q) { q.answer = Object.assign(q.answer || {}, d); if (q.live_status !== "COMPLETED") q.live_status = "ANSWERED"; }
+      renderList();
+    } else if (type === "QUESTION_CHECKED") {
+      if (q) { q.recruiter_checked = d.is_checked; q.live_status = d.live_status; } renderList();
+    } else if (type === "PROCTOR_ALERT") {
+      state.tab_switch_count = d.violation_count; renderHeader();
+      const bad = d.level === "VIOLATION";
+      $("alertBanner").className = "banner " + (bad ? "bad" : "warn");
+      $("alertBanner").textContent = `⚠ Candidate ${d.event_type.replace("_", " ").toLowerCase()} (${d.violation_count}/${d.limit})${bad ? " – VIOLATION flagged" : ""}`;
+    } else if (type === "REPORT_READY") { state.report = d; renderReport(); }
+  }
+  async function rehydrate() { try { state = await L.api("/state"); render(); } catch (e) {} }
+
+  render();
+  L.connect(onEvent, rehydrate);
+})();
+</script>
+</body>
+</html>

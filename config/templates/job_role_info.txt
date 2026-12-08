@@ -1,0 +1,13 @@
+version: v1-draft
+subject: Open positions at {company_name}
+---
+Dear {candidate_name},
+
+Thank you for your interest in {company_name}. Our currently open positions are:
+
+{open_roles}
+
+To apply, reply with the job title in the subject line (for example "Application - <Job Title>") and attach your resume as a PDF, DOC or DOCX file.
+
+Kind regards,
+{company_name} Recruitment Team

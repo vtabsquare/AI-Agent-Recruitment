@@ -1,0 +1,16 @@
+version: v1-draft
+subject: Which role are you applying for? - {company_name}
+---
+Dear {candidate_name},
+
+Thank you for your application to {company_name}. We could not confirm which position you are applying for.
+
+Our currently open positions are:
+{open_roles}
+
+Please reply to this email with the exact job title you are applying for.
+
+Reference: {application_ref}
+
+Kind regards,
+{company_name} Recruitment Team

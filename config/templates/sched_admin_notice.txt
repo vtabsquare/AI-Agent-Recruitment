@@ -1,0 +1,13 @@
+version: sched-v1
+subject: [VTAB Scheduling] {title} - {candidate_name} ({application_ref})
+---
+{body}
+
+Application : {application_ref}
+Role        : {job_title}
+
+No reply is needed unless an action is listed above. Admin commands (reply from an authorized address):
+  COMMAND: RESUME_SCHEDULING {application_ref}
+  COMMAND: CLOSE_SCHEDULING {application_ref}
+  COMMAND: CANCEL_INTERVIEW {application_ref}
+  COMMAND: NEXT_ROUND {application_ref}

@@ -1,0 +1,34 @@
+version: sched-v1
+subject: [VTAB Scheduling] {heading}: {candidate_name} - {job_title} ({round_name}) [{request_ref}]
+---
+{heading}
+
+Application : {application_ref}
+Candidate   : {candidate_name}
+Role        : {job_title}
+Round       : {round_name} (round {round_order}, {interview_type})
+Duration    : {duration} minutes (+{buffer} min buffer)
+Interviewers: {interviewers}
+Window      : {window}
+Timezone    : company {company_tz}; candidate {candidate_tz}
+Constraints : working days {working_days}, hours {working_hours}, minimum notice {min_notice} hours
+Attempt     : {attempt} (request {request_ref})
+
+{preference_block}
+=== How to reply ===
+Reply to this email. Put one line per available interview slot at the TOP of your reply, in this exact form:
+
+  SLOT: 2026-12-10 11:00-11:45 IST
+  SLOT: 2026-12-11 15:00-15:45 Asia/Kolkata
+
+Each SLOT line needs a full date (YYYY-MM-DD), a start (and optionally end) time, and a timezone.
+Only the slots you list are offered to the candidate - nothing is offered without your approval.
+
+Other options (one per reply):
+  DECLINE: <reason>            none of these dates work; we will ask you again for alternatives
+  UNAVAILABLE: <reason>        you cannot interview; we escalate to an alternate interviewer
+  REASSIGN: other@company.com  hand this interview to another authorized interviewer
+  DURATION: 60                 change the interview length (add SLOT lines in the same reply)
+
+Keep this line in the quoted text of your reply (single-use, expires {expires_at} UTC):
+SCHED-TOKEN: {token}

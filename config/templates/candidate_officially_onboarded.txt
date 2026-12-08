@@ -1,0 +1,25 @@
+version: v1
+subject: Congratulations! You Are Officially Onboarded
+---
+Dear {candidate_name},
+
+Congratulations! You have successfully completed the onboarding approval process. You are officially onboarded with our organization. Our respective team will contact you regarding the next steps, joining formalities, and further instructions.
+
+Confirmed Onboarding Summary:
+- Application ID    : {application_ref}
+- Job Designation   : {role_designation}
+- Department        : {department}
+- Joining Date      : {joining_date}
+- Work Location/Mode: {work_location}
+- Reporting Manager : {reporting_manager} ({reporting_manager_contact})
+
+Important Onboarding Instructions:
+{onboarding_instructions}
+
+Track your joining status anytime at:
+{portal_url}
+
+HR Contact: {hr_contact_email}
+
+Warm regards,
+{company_name} HR & Onboarding Team

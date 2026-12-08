@@ -1,0 +1,11 @@
+version: p4v1
+subject: Re: {company_name} onboarding - {role_title} [{onboarding_ref}]
+---
+Dear {candidate_name},
+
+{message}
+
+Kind regards,
+{company_name} Talent Acquisition
+
+Reference: {onboarding_ref}

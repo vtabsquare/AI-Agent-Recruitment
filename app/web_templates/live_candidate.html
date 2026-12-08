@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Candidate Screen – {{ company }} Interview</title>
+  {% include "_live_common.html" %}
+  <style>
+    .answer-panel{display:flex;flex-direction:column;min-height:560px}
+    .qbox{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+    .qbox .q{font-size:16px;font-weight:700;line-height:1.45;margin-top:8px}
+    .waiting{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--muted);flex-direction:column;gap:10px;padding:30px}
+    .spinner{width:28px;height:28px;border:3px solid #e2e8f0;border-top-color:var(--orange);border-radius:50%;animation:spin 1s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .voice{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+    .rec-dot{width:10px;height:10px;border-radius:50%;background:var(--red);display:none;animation:pulse 1s infinite}
+    .recording .rec-dot{display:inline-block}
+    .submit-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto;padding-top:12px}
+    .done{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:10px;padding:12px;margin-top:10px}
+    .code-wrap{display:none;flex-direction:column;gap:8px;margin-top:4px}
+    .code-meta{background:#f1f5f9;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;color:#334155}
+    .code-box{display:flex;border:1px solid #1e293b;border-radius:10px;overflow:hidden;background:#0f172a;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.5}
+    .code-lines{padding:10px 8px;background:#020617;color:#64748b;text-align:right;user-select:none;min-width:38px;white-space:pre;border-right:1px solid #1e293b}
+    .code-ed{flex:1;min-height:220px;border:0;background:transparent;color:#e2e8f0;padding:10px;font:inherit;line-height:1.5;resize:vertical;outline:none;tab-size:4}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <div class="brand">{{ company }} · Live Interview</div>
+      <div style="display:flex;align-items:center;gap:12px;margin-top:6px;">
+        <span class="screen-badge">Candidate Screen</span>
+        <div class="meta" id="meta"></div>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <span id="statusPill" class="pill sched"></span>
+      <button class="btn btn-ghost btn-sm" id="fsBtn" title="Recommended: keep the interview in full screen">⛶ Full screen</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div id="warnBanner" class="banner"></div>
+    <div class="grid">
+      <div>
+        <div class="video" id="jitsi"><div class="ph"><div class="spinner"></div><span>Connecting to the interview room…</span></div></div>
+        <div class="controls">
+          <button class="ctl" id="ctlMic">🎙️ Mic</button>
+          <button class="ctl" id="ctlVideo">🎥 Video</button>
+          <button class="ctl" id="ctlHand">✋ Raise Hand</button>
+        </div>
+        <p class="muted small">This interview is monitored. Switching browser tabs, minimising, or leaving this window is recorded and visible to the recruiter.</p>
+      </div>
+
+      <div class="card answer-panel">
+        <h3><span>Answer</span><span class="muted small" id="qCounter"></span></h3>
+        <div class="body" style="display:flex;flex-direction:column;flex:1;">
+          <div id="waiting" class="waiting">
+            <div class="spinner"></div>
+            <div style="font-weight:700;color:var(--ink)">Waiting for the recruiter to launch the next question...</div>
+            <div class="small">The question will appear here automatically.</div>
+          </div>
+          <div id="active" style="display:none;flex-direction:column;flex:1;">
+            <div class="qbox">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div><span class="tag" id="qNum"></span> <span class="tag" id="qDiff"></span> <span class="tag" id="qCat" style="background:#fff7ed;color:#9a3412"></span></div>
+                <span id="qTimer" class="pill" style="background:#fff7ed;color:#9a3412;border:1px solid #fdba74;">⏱ 15s</span>
+              </div>
+              <div class="q" id="qText"></div>
+              <div id="qExpiredMsg" class="small muted" style="display:none;margin-top:8px;padding:8px 10px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;color:#991b1b;">
+                Question display time expired (15s). You can still finish and submit your answer below.
+              </div>
+            </div>
+            <div id="verbalWrap">
+              <label for="answer" class="small muted">Type your answer (you can also record your voice; speech is transcribed into this box)</label>
+              <textarea id="answer" placeholder="Type your answer here..."></textarea>
+              <div class="voice" id="voiceRow">
+                <button class="btn btn-ghost btn-sm" id="recBtn">🎤 Record voice answer</button>
+                <span class="rec-dot"></span><span class="small muted" id="recStatus"></span>
+                <audio id="recPlayback" controls style="display:none;height:32px;"></audio>
+              </div>
+            </div>
+            <div id="codeWrap" class="code-wrap">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <label for="codeLang" class="small muted" style="font-weight:700;">Programming Language</label>
+                <select id="codeLang" style="padding:6px 10px;border:1px solid var(--line);border-radius:8px;font-weight:700;font-size:13px;"></select>
+              </div>
+              <div id="codeMeta" class="code-meta"></div>
+              <div class="code-box">
+                <div id="codeLines" class="code-lines">1</div>
+                <textarea id="codeEditor" class="code-ed" spellcheck="false" placeholder="// Write your code solution here..."></textarea>
+              </div>
+            </div>
+            <div id="doneBox" class="done" style="display:none;"></div>
+            <div class="submit-row">
+              <span class="small muted" id="submitMsg"></span>
+              <button class="btn btn-orange" id="submitBtn">Submit</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="tabModal"><div class="box">
+    <div style="font-size:36px">⚠️</div>
+    <h2 style="margin:6px 0 10px">Stay on the interview window</h2>
+    <p id="tabModalMsg">Warning: Switching browser tabs or leaving the interview window is monitored and may disconnect or terminate your interview.</p>
+    <button class="btn btn-dark" onclick="document.getElementById('tabModal').style.display='none'">I understand – return to interview</button>
+  </div></div>
+  <div class="overlay" id="endedModal"><div class="box">
+    <div style="font-size:36px">✅</div>
+    <h2 style="margin:6px 0 10px">Interview ended</h2>
+    <p id="endedMsg">The interview has been closed by the recruiter. Thank you for your time – the recruitment team will contact you with next steps.</p>
+  </div></div>
+  <div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  const L = window.LIVE, $ = (id) => document.getElementById(id);
+  let state = {{ state_json|safe }};
+  let jitsiApi = null, ended = false, qCountdownTimer = null, qServerOffsetMs = 0;
+  let audioArtifactId = null, recorder = null, recChunks = [], recog = null, recStart = 0, recTimer = null, speechText = false;
+
+  function renderHeader() {
+    $("meta").innerHTML = `${L.esc(state.candidate_name)} · ${L.esc(state.job_title)} · Session ${L.esc(state.session_id)}`;
+    L.statusPill($("statusPill"), state.meeting_status);
+  }
+
+  function fmtCountdown(sec, isCoding) {
+    if (!isCoding) return `${sec}s`;
+    const m = Math.floor(sec / 60), s = sec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function updateCountdown(q) {
+    clearInterval(qCountdownTimer);
+    const pill = $("qTimer"), qText = $("qText"), expMsg = $("qExpiredMsg");
+    if (!q || !q.expires_at) { pill.style.display = "none"; return; }
+    pill.style.display = "inline-flex";
+    const isCoding = q.question_mode === "CODING";
+    if (q.server_now) { qServerOffsetMs = Date.parse(q.server_now) - Date.now(); }
+    const expMs = Date.parse(q.expires_at);
+    const tick = () => {
+      if (ended || !state.active_question || state.active_question.question_id !== q.question_id) {
+        clearInterval(qCountdownTimer); return;
+      }
+      const remMs = expMs - (Date.now() + qServerOffsetMs);
+      const sec = Math.max(0, Math.ceil(remMs / 1000));
+      if (sec <= 0 || q.expired) {
+        q.expired = true;
+        q.prompt = "";
+        qText.textContent = "";
+        qText.style.display = "none";
+        expMsg.textContent = isCoding
+          ? "Coding time expired (10:00). Your editor is locked and no further modifications are accepted."
+          : "Question time expired (20s). No further answers are accepted for this question.";
+        expMsg.style.display = "block";
+        pill.style.background = "#fee2e2"; pill.style.color = "#991b1b"; pill.style.borderColor = "#fecaca";
+        pill.textContent = `⏱ ${isCoding ? "00:00" : "0s"} (Expired)`;
+        if (!q.submitted) {
+          $("answer").readOnly = true; $("codeEditor").readOnly = true; $("codeLang").disabled = true;
+          $("submitBtn").disabled = true; $("recBtn").disabled = true;
+        }
+        clearInterval(qCountdownTimer);
+      } else {
+        qText.style.display = "block";
+        expMsg.style.display = "none";
+        pill.style.background = sec <= (isCoding ? 60 : 5) ? "#fef3c7" : "#fff7ed";
+        pill.style.color = "#9a3412"; pill.style.borderColor = "#fdba74";
+        pill.textContent = `⏱ ${fmtCountdown(sec, isCoding)}`;
+      }
+    };
+    tick();
+    if (!q.expired) qCountdownTimer = setInterval(tick, 250);
+  }
+
+  function syncLineNumbers() {
+    const ed = $("codeEditor"), lines = (ed.value || "").split("\n").length;
+    $("codeLines").textContent = Array.from({ length: Math.max(1, lines) }, (_, i) => i + 1).join("\n");
+  }
+  $("codeEditor").addEventListener("input", syncLineNumbers);
+  $("codeEditor").addEventListener("scroll", () => { $("codeLines").scrollTop = $("codeEditor").scrollTop; });
+  $("codeEditor").addEventListener("keydown", (ev) => {
+    if (ev.key === "Tab") {
+      ev.preventDefault();
+      const ed = $("codeEditor"), st = ed.selectionStart, en = ed.selectionEnd;
+      ed.value = ed.value.slice(0, st) + "    " + ed.value.slice(en);
+      ed.selectionStart = ed.selectionEnd = st + 4;
+      syncLineNumbers();
+    }
+  });
+
+  function renderQuestion() {
+    const q = state.active_question;
+    $("qCounter").textContent = q ? `Question ${q.order_index} of ${q.total_questions || state.total_questions}` : "";
+    if (!q || ended) { clearInterval(qCountdownTimer); $("waiting").style.display = "flex"; $("active").style.display = "none"; return; }
+    $("waiting").style.display = "none"; $("active").style.display = "flex";
+    const isCoding = q.question_mode === "CODING";
+    $("qNum").textContent = `Q${q.order_index} · ${isCoding ? "CODING" : "VERBAL"}`;
+    $("qDiff").textContent = q.difficulty || ""; $("qDiff").className = "tag " + (q.difficulty || "");
+    $("qCat").textContent = q.category || "";
+    $("qText").textContent = q.expired ? "" : (q.prompt || "");
+    $("verbalWrap").style.display = isCoding ? "none" : "block";
+    $("codeWrap").style.display = isCoding ? "flex" : "none";
+    $("submitBtn").textContent = isCoding ? "Submit Code" : "Submit Answer";
+    if (isCoding) {
+      const c = q.coding || {}, langs = c.supported_languages && c.supported_languages.length ? c.supported_languages : [q.programming_language || "python"];
+      const sel = $("codeLang");
+      sel.innerHTML = langs.map((lg) => `<option value="${L.esc(lg)}">${L.esc(lg)}</option>`).join("");
+      sel.value = q.submitted_language || q.programming_language || langs[0];
+      sel.disabled = langs.length <= 1 || !!q.submitted;
+      $("codeMeta").innerHTML =
+        (c.expected_input ? `<div><b>Expected Input:</b> ${L.esc(c.expected_input)}</div>` : "") +
+        (c.expected_output ? `<div><b>Expected Output:</b> ${L.esc(c.expected_output)}</div>` : "") +
+        (c.constraints ? `<div><b>Constraints:</b> ${L.esc(c.constraints)}</div>` : "");
+      if (q.submitted && q.submitted_code != null) {
+        $("codeEditor").value = q.submitted_code;
+      } else if (!$("codeEditor").value && !q.expired && c.starter_code) {
+        $("codeEditor").value = c.starter_code;
+      }
+      syncLineNumbers();
+    }
+    updateCountdown(q);
+    lockInput(!!q.submitted, q.submitted_answer, isCoding, q.submitted_code, q.submitted_language);
+  }
+
+  function lockInput(locked, submittedText, isCoding, submittedCode, submittedLang) {
+    $("answer").readOnly = locked; $("codeEditor").readOnly = locked; $("submitBtn").disabled = locked;
+    $("recBtn").disabled = locked || !state.voice_recording_enabled;
+    if (locked) {
+      if (isCoding && submittedCode != null) { $("codeEditor").value = submittedCode; syncLineNumbers(); }
+      else if (submittedText != null) { $("answer").value = submittedText; }
+      $("doneBox").style.display = "block";
+      $("doneBox").innerHTML = isCoding
+        ? `<b>Code submitted successfully${submittedLang ? " (" + L.esc(submittedLang) + ")" : ""}.</b> Please wait for the recruiter's next question.`
+        : "<b>Answer submitted.</b> Please wait for the recruiter to launch the next question.";
+      $("submitMsg").textContent = "";
+    } else { $("doneBox").style.display = "none"; }
+  }
+
+  function resetAnswer() {
+    $("answer").value = ""; $("codeEditor").value = ""; syncLineNumbers();
+    audioArtifactId = null; speechText = false;
+    $("recPlayback").style.display = "none"; $("recStatus").textContent = ""; $("submitMsg").textContent = "";
+  }
+
+  function endInterview(msg) {
+    ended = true; state.meeting_status = "LIVE_ENDED"; renderHeader(); renderQuestion();
+    if (msg) $("endedMsg").textContent = msg;
+    $("endedModal").style.display = "flex"; $("tabModal").style.display = "none";
+    try { jitsiApi && jitsiApi.dispose(); } catch (e) {}
+    $("jitsi").innerHTML = `<div class="ph"><b>Meeting room closed</b><span>This interview has ended.</span></div>`;
+    stopRecording(true);
+  }
+
+  // ------------------------------------------------------------- real-time events
+  function onEvent(type, d) {
+    if (type === "QUESTION_LAUNCHED") {
+      if (!state.active_question || state.active_question.question_id !== d.question_id) resetAnswer();
+      state.active_question = Object.assign({}, d, { submitted: false, submitted_answer: null });
+      if (state.meeting_status === "SCHEDULED") { state.meeting_status = "LIVE"; renderHeader(); }
+      renderQuestion(); L.toast(`New question: Q${d.order_index}`);
+    } else if (type === "ANSWER_RECEIVED") {
+      if (state.active_question && state.active_question.question_id === d.question_id) {
+        state.active_question.submitted = true; lockInput(true);
+      }
+    } else if (type === "MEETING_STATUS_CHANGED") {
+      if (d.status === "LIVE_ENDED") {
+        endInterview(d.reason === "tab_switch_limit" ? "Your interview was terminated because the tab-switch limit was exceeded." : null);
+      } else { state.meeting_status = d.status; renderHeader(); }
+    } else if (type === "PROCTOR_WARNING") {
+      showWarning(d.message, d.action !== "WARN");
+    } else if (type === "HAND_RAISED" && d.role === "recruiter" && d.raised) {
+      L.toast("The recruiter raised their hand.");
+    }
+  }
+  async function rehydrate() {
+    try { state = await L.api("/state"); renderHeader(); renderQuestion(); if (state.meeting_status === "LIVE_ENDED") endInterview(); } catch (e) {}
+  }
+
+  // ------------------------------------------------------------- submit
+  $("submitBtn").onclick = async () => {
+    const q = state.active_question; if (!q || q.submitted) return;
+    const isCoding = q.question_mode === "CODING";
+    if (!isCoding && recorder && recorder.state === "recording") { await stopRecording(); }
+    const text = isCoding ? $("codeEditor").value : $("answer").value.trim();
+    const lang = isCoding ? $("codeLang").value : null;
+    if (isCoding && !text.trim()) { $("submitMsg").textContent = "Please write your code before submitting."; return; }
+    if (!isCoding && !text && !audioArtifactId) { $("submitMsg").textContent = "Please type or record an answer before submitting."; return; }
+    $("submitBtn").disabled = true; $("submitMsg").textContent = "Submitting…";
+    try {
+      const body = isCoding
+        ? { question_id: q.question_id, answer_text: text, submitted_code: text, submitted_language: lang }
+        : { question_id: q.question_id, answer_text: text, audio_artifact_id: audioArtifactId };
+      await L.api("/answers", { method: "POST", body });
+      q.submitted = true; q.submitted_answer = text;
+      if (isCoding) { q.submitted_code = text; q.submitted_language = lang; }
+      lockInput(true, text, isCoding, text, lang);
+    } catch (e) {
+      $("submitBtn").disabled = false; $("submitMsg").textContent = e.message;
+    }
+  };
+
+  // ------------------------------------------------------------- voice recording + speech-to-text
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  $("recBtn").onclick = () => (recorder && recorder.state === "recording") ? stopRecording() : startRecording();
+
+  async function startRecording() {
+    if (!state.active_question || state.active_question.submitted) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
+      recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      recChunks = [];
+      recorder.ondataavailable = (e) => e.data.size && recChunks.push(e.data);
+      recorder.start(1000);
+      recStart = Date.now();
+      $("voiceRow").classList.add("recording"); $("recBtn").textContent = "⏹ Stop recording";
+      recTimer = setInterval(() => { const s = Math.round((Date.now() - recStart) / 1000); $("recStatus").textContent = `Recording ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }, 500);
+      if (SR) {
+        recog = new SR(); recog.continuous = true; recog.interimResults = false; recog.lang = "en-US";
+        recog.onresult = (ev) => {
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            if (ev.results[i].isFinal) {
+              const t = ev.results[i][0].transcript.trim();
+              if (t) { const a = $("answer"); a.value = (a.value ? a.value.replace(/\s*$/, " ") : "") + t; speechText = true; }
+            }
+          }
+        };
+        recog.onend = () => { if (recorder && recorder.state === "recording") { try { recog.start(); } catch (e) {} } };
+        try { recog.start(); } catch (e) {}
+      }
+    } catch (e) { L.toast("Microphone access is required to record a voice answer."); }
+  }
+
+  function stopRecording(discard) {
+    return new Promise((resolve) => {
+      if (!recorder || recorder.state !== "recording") return resolve();
+      clearInterval(recTimer);
+      try { recog && recog.stop(); } catch (e) {}
+      recorder.onstop = async () => {
+        recorder.stream.getTracks().forEach((t) => t.stop());
+        $("voiceRow").classList.remove("recording"); $("recBtn").textContent = "🎤 Record again";
+        if (discard) return resolve();
+        const blob = new Blob(recChunks, { type: recorder.mimeType || "audio/webm" });
+        $("recPlayback").src = URL.createObjectURL(blob); $("recPlayback").style.display = "inline-block";
+        $("recStatus").textContent = "Uploading voice answer…";
+        try {
+          const qid = state.active_question ? state.active_question.question_id : "";
+          const res = await L.api(`/audio?question_id=${encodeURIComponent(qid)}`, { method: "POST", body: blob, headers: { "Content-Type": blob.type || "audio/webm" } });
+          audioArtifactId = res.artifact_id;
+          if (res.transcript && !speechText) { const a = $("answer"); a.value = (a.value ? a.value + " " : "") + res.transcript; }
+          $("recStatus").textContent = "✔ Voice answer attached" + (SR || res.transcript ? " and transcribed" : "");
+        } catch (e) { $("recStatus").textContent = "Voice upload failed: " + e.message; }
+        resolve();
+      };
+      recorder.stop();
+    });
+  }
+
+  // ------------------------------------------------------------- tab-switch / focus monitoring
+  let lastReport = 0, wasFullscreen = false;
+  function showWarning(msg, severe) {
+    const b = $("warnBanner"); b.className = "banner " + (severe ? "bad" : "warn"); b.textContent = msg;
+    $("tabModalMsg").textContent = msg; $("tabModal").style.display = "flex";
+  }
+  async function report(type) {
+    if (ended || state.meeting_status === "LIVE_ENDED") return;
+    const now = Date.now(); if (now - lastReport < 1500) return; lastReport = now;
+    showWarning("Warning: Switching browser tabs or leaving the interview window is monitored and may disconnect or terminate your interview.", false);
+    try {
+      const r = await L.api("/proctor-event", { method: "POST", body: { event_type: type } });
+      if (r.message && r.action !== "DEDUPED") showWarning(r.message, r.action !== "WARN");
+    } catch (e) {}
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") report("TAB_SWITCH"); });
+  window.addEventListener("blur", () => setTimeout(() => {
+    const ae = document.activeElement;
+    if (ae && ae.tagName === "IFRAME") return;          // focus moved into the embedded Jitsi video: not a violation
+    if (!document.hasFocus()) report("WINDOW_BLUR");
+  }, 250));
+  document.addEventListener("fullscreenchange", () => {
+    if (document.fullscreenElement) { wasFullscreen = true; return; }
+    if (wasFullscreen) { wasFullscreen = false; report("FULLSCREEN_EXIT"); }
+  });
+  $("fsBtn").onclick = () => document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(() => {});
+
+  // ------------------------------------------------------------- boot
+  window.name = "vtab-candidate-" + {{ session_id|tojson }};
+  renderHeader(); renderQuestion();
+  if (state.meeting_status === "LIVE_ENDED") { endInterview(); return; }
+  const ctl = L.wireControls(() => jitsiApi, (up) => L.api("/hand", { method: "POST", body: { raised: up } }).catch(() => {}));
+  L.joinOnce($("jitsi"), state.jitsi, {
+    audioMuteStatusChanged: (e) => ctl.audio(e.muted),
+    videoMuteStatusChanged: (e) => ctl.video(e.muted),
+    videoConferenceJoined: () => L.api("/presence", { method: "POST", body: { state: "joined" } }).catch(() => {}),
+    videoConferenceLeft: () => L.api("/presence", { method: "POST", body: { state: "left" } }).catch(() => {}),
+  }, (a) => { jitsiApi = a; });
+  L.connect(onEvent, rehydrate);
+})();
+</script>
+</body>
+</html>

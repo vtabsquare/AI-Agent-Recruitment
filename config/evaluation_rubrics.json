@@ -1,0 +1,51 @@
+{
+  "_comment": "Approved Phase 4 interview evaluation rubrics. Never edit an approved version in place: add a new 'version'. Evaluations pin the version that was current when the interview was evaluated. job_id '*' applies to every role unless a role-specific rubric exists.",
+  "rubrics": [
+    {
+      "rubric_id": "RUBRIC-INTERVIEW-DEFAULT",
+      "version": "v1",
+      "job_id": "*",
+      "name": "VTAB Square Live Interview Evaluation Rubric",
+      "status": "APPROVED",
+      "approved_by": "vtab-talent-acquisition",
+      "scale_max": 10,
+      "criteria": [
+        {
+          "criterion_id": "TECHNICAL_KNOWLEDGE",
+          "name": "Technical Knowledge",
+          "weight": 35,
+          "evidence_modes": ["VERBAL"],
+          "description": "Accuracy and depth of the candidate's recorded verbal answers against the approved reference answers and expected key points for the role's mandatory skills."
+        },
+        {
+          "criterion_id": "PROBLEM_SOLVING",
+          "name": "Problem Solving & Reasoning",
+          "weight": 20,
+          "evidence_modes": ["VERBAL", "CODING"],
+          "description": "Ability to reason through scenario and intermediate/advanced questions as shown in the recorded answers and code."
+        },
+        {
+          "criterion_id": "CODING_ABILITY",
+          "name": "Coding Ability",
+          "weight": 25,
+          "evidence_modes": ["CODING"],
+          "description": "Correctness of submitted code as shown by recorded sandbox execution results and code evaluation. Not applicable when no coding question was presented."
+        },
+        {
+          "criterion_id": "COMMUNICATION",
+          "name": "Communication & Explanation",
+          "weight": 10,
+          "evidence_modes": ["VERBAL"],
+          "description": "Clarity and structure of the recorded answer content. Speech-recognition confidence, accent and connectivity are NOT evidence for this criterion."
+        },
+        {
+          "criterion_id": "ROLE_ALIGNMENT",
+          "name": "Role Competency Alignment",
+          "weight": 10,
+          "evidence_modes": ["VERBAL", "CODING"],
+          "description": "Coverage of the role's approved mandatory competencies (Role Knowledge Base) by the demonstrated answers."
+        }
+      ]
+    }
+  ]
+}

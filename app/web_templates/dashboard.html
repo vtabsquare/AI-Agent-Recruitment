@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Recruitment Dashboard – {{ company_name }}</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-subtle: #f1f5f9;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --success: #16a34a;
+      --danger: #dc2626;
+      --border: #e2e8f0;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      background: #0f172a;
+      color: #fff;
+      padding: 14px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      border-bottom: 1px solid #1e293b;
+    }
+    header .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.08rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    header nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header nav a {
+      color: #cbd5e1;
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 8px;
+      transition: background 0.15s, color 0.15s;
+    }
+    header nav a:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+    header nav a.active { background: #2563eb; color: #fff; font-weight: 600; }
+    .sync-pill {
+      font-size: 0.78rem;
+      color: #86efac;
+      background: rgba(22, 163, 74, 0.16);
+      border: 1px solid rgba(134, 239, 172, 0.25);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .inbox-pill { font-size: 0.82rem; color: #94a3b8; }
+    .container { max-width: 1320px; margin: 28px auto; padding: 0 20px 56px; }
+    .page-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .page-head h1 { margin: 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+    .page-head p { margin: 2px 0 0; color: var(--muted); font-size: 0.92rem; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 16px 18px;
+      box-shadow: var(--shadow);
+    }
+    .stat.stat-primary { border-top-color: #2563eb; }
+    .stat.stat-ok { border-top-color: #16a34a; }
+    .stat.stat-info { border-top-color: #0284c7; }
+    .stat.stat-warn { border-top-color: #d97706; }
+    .stat.stat-bad { border-top-color: #dc2626; }
+    .stat .label { font-size: 0.75rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat .value { font-size: 1.75rem; font-weight: 700; margin-top: 6px; color: var(--text); }
+    .filter-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+      padding: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: var(--shadow);
+    }
+    .filter-tab {
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      color: var(--muted);
+      transition: all 0.15s;
+    }
+    .filter-tab:hover { background: var(--surface-subtle); color: var(--text); }
+    .filter-tab.active { background: var(--primary); color: #fff; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow);
+      overflow-x: auto;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-header h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+    h3 { font-size: 0.96rem; font-weight: 700; margin: 0 0 10px; color: var(--text); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 12px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th {
+      font-size: 0.74rem;
+      color: var(--muted);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: #f8fafc;
+    }
+    tbody tr:hover td { background: #f8fafc; }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: #e2e8f0;
+      color: #334155;
+      white-space: nowrap;
+    }
+    .badge-web { background: #dbeafe; color: #1e40af; }
+    .badge-ok { background: #dcfce7; color: #166534; }
+    .badge-warn { background: #fef3c7; color: #92400e; }
+    .badge-bad { background: #fee2e2; color: #991b1b; }
+    .pill {
+      display: inline-block;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      color: #334155;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.76rem;
+      font-weight: 500;
+      margin: 2px 4px 2px 0;
+    }
+    a.link { color: var(--primary); text-decoration: none; font-weight: 600; }
+    a.link:hover { text-decoration: underline; }
+    .btn {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .btn-sec { background: #f1f5f9; color: #1e293b; border: 1px solid var(--border); }
+    .btn-sec:hover { background: #e2e8f0; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover { background: #b91c1c; }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-success:hover { background: #15803d; }
+    .btn-sm { padding: 6px 11px; font-size: 0.8rem; }
+    .alert { padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; font-size: 0.92rem; font-weight: 600; }
+    .alert-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .alert-err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+    .panel {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+    .kv-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #e2e8f0; font-size: 0.89rem; }
+    .kv-row:last-child { border-bottom: none; }
+    .kv-label { color: var(--muted); font-weight: 600; }
+    .kv-val { color: var(--text); text-align: right; }
+    pre.email-body {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      white-space: pre-wrap;
+      font-family: inherit;
+      font-size: 0.88rem;
+      max-height: 260px;
+      overflow-y: auto;
+      margin: 10px 0 0;
+    }
+    input, select {
+      padding: 8px 11px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-family: inherit;
+      background: #fff;
+    }
+    input:focus, select:focus { outline: 2px solid rgba(37, 99, 235, 0.25); border-color: var(--primary); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>{{ company_name }} – Recruitment</span>
+      <span class="badge" style="background:#1e293b; color:#cbd5e1;">{{ mode }}</span>
+    </div>
+    <nav>
+      <span class="sync-pill" title="Mailbox and dashboard sync automatically every 5 seconds">&#9679; Auto-sync: 5s</span>
+      <span class="inbox-pill">Inbox: {{ mailbox }}</span>
+      <form method="post" action="/emails/poll" style="margin:0;">
+        <button type="submit" class="btn btn-sm">Check New Emails</button>
+      </form>
+      <a href="/dashboard" class="active">Recruitment Dashboard</a>
+      <a href="/admin/kb">Admin Knowledge Base</a>
+      <a href="/activity-logs">Activity Logs</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div class="page-head">
+      <div>
+        <h1>Recruitment Dashboard</h1>
+        <p>Automated email intake, AI role-based resume screening, and recruiter approval workflow.</p>
+      </div>
+      <div id="live-feed" style="font-size:0.84rem; color:var(--muted); background:var(--surface); border:1px solid var(--border); padding:7px 12px; border-radius:8px; max-width:520px;">
+        <strong>Live Status:</strong> <span id="live-msg">Listening for real-time updates...</span>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat stat-primary"><div class="label">Total Applications</div><div class="value">{{ stats.total }}</div></div>
+      <div class="stat stat-ok"><div class="label">Accepted – Perfect Match</div><div class="value">{{ stats.perfect }}</div></div>
+      <div class="stat stat-info"><div class="label">Accepted – Partial Match</div><div class="value">{{ stats.partial }}</div></div>
+      <div class="stat stat-bad"><div class="label">Rejected – No Match</div><div class="value">{{ stats.rejected }}</div></div>
+      <div class="stat stat-warn"><div class="label">Manual Review Required</div><div class="value">{{ stats.manual_review }}</div></div>
+    </div>
+
+    <div class="filter-bar">
+      <a class="filter-tab {% if not active_status %}active{% endif %}" href="/dashboard">All ({{ stats.total }})</a>
+      {% for st in screening_statuses %}
+        <a class="filter-tab {% if active_status == st %}active{% endif %}" href="/dashboard?status={{ st|urlencode }}">{{ st }}</a>
+      {% endfor %}
+    </div>
+
+    {% if detail %}
+      {% set s = detail.std %}
+      <div class="card">
+        {% if flash_msg %}
+          <div class="alert alert-ok">{{ flash_msg }}</div>
+        {% endif %}
+        {% if flash_err %}
+          <div class="alert alert-err">{{ flash_err }}</div>
+        {% endif %}
+
+        <div class="card-header">
+          <div>
+            <h2>
+              {{ s.candidate_name }} – {{ s.job_role }}
+              <span class="badge {% if s.approval_status in ('Approved', 'Interview Completed', 'Selected', 'Onboarding Details', 'Onboarded', 'Joining Instructions Sent', 'Joining Confirmed', 'Joined') %}badge-ok{% elif s.approval_status == 'Rejected' %}badge-bad{% else %}badge-warn{% endif %}">
+                {{ s.approval_status }}
+              </span>
+            </h2>
+            <div style="font-size:0.84rem; color:var(--muted); margin-top:3px;">Application ID: {{ detail.app.id }} &nbsp;|&nbsp; State: {{ detail.app.state }}</div>
+          </div>
+          <a class="btn btn-sec btn-sm" href="/dashboard">← Back to all applications</a>
+        </div>
+
+        <div class="detail-grid">
+          <div class="panel">
+            <h3>Candidate Personal Information</h3>
+            <div class="kv-row"><span class="kv-label">Candidate Name</span><span class="kv-val">{{ s.candidate_name }}</span></div>
+            <div class="kv-row"><span class="kv-label">Email Address</span><span class="kv-val">{{ s.email }}</span></div>
+            <div class="kv-row"><span class="kv-label">Phone Number</span><span class="kv-val">{{ s.phone }}</span></div>
+            <div class="kv-row"><span class="kv-label">Location</span><span class="kv-val">{{ s.location }}</span></div>
+            <div class="kv-row"><span class="kv-label">Applied Job Role</span><span class="kv-val"><strong>{{ s.job_role }}</strong></span></div>
+            <div class="kv-row"><span class="kv-label">Total Experience</span><span class="kv-val">{{ s.total_experience }} ({{ s.experience_level }})</span></div>
+            <div class="kv-row"><span class="kv-label">Current Company</span><span class="kv-val">{{ s.current_company }}</span></div>
+            <div class="kv-row"><span class="kv-label">Educational Qualification</span><span class="kv-val">{% if s.education %}{{ s.education|join('; ') }}{% else %}Not Available{% endif %}</span></div>
+            <div class="kv-row"><span class="kv-label">Certifications:</span><span class="kv-val">{% if s.certifications %}{{ s.certifications|join(', ') }}{% else %}Not Available{% endif %}</span></div>
+            <div class="kv-row"><span class="kv-label">Email Received Date</span><span class="kv-val">{{ s.received_at.strftime('%Y-%m-%d %H:%M UTC') }}</span></div>
+          </div>
+
+          <div class="panel">
+            <h3>Skills &amp; Previous Work Experience</h3>
+            <div style="margin-bottom:14px;">
+              <div style="font-size:0.82rem; font-weight:600; color:var(--muted); margin-bottom:6px;">Technical Skills</div>
+              {% if s.technical_skills %}
+                {% for sk in s.technical_skills[:18] %}<span class="pill">{{ sk }}</span>{% endfor %}
+              {% else %}
+                <span style="color:var(--muted); font-size:0.88rem;">Not Available</span>
+              {% endif %}
+            </div>
+            <div>
+              <div style="font-size:0.82rem; font-weight:600; color:var(--muted); margin-bottom:6px;">Previous Experience</div>
+              {% if s.previous_experience %}
+                <ul style="margin:0 0 0 18px; padding:0; font-size:0.88rem;">
+                  {% for pe in s.previous_experience %}<li style="margin-bottom:4px;">{{ pe }}</li>{% endfor %}
+                </ul>
+              {% else %}
+                <span style="color:var(--muted); font-size:0.88rem;">Not Available</span>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:20px;">
+          <h3>Resume Attachments &amp; Version History ({{ detail.docs|length }})</h3>
+          {% if detail.docs %}
+            <table>
+              <thead>
+                <tr><th>Version</th><th>Filename</th><th>Validation</th><th>Uploaded (UTC)</th><th>Actions</th></tr>
+              </thead>
+              <tbody>
+                {% for d in detail.docs %}
+                  <tr>
+                    <td><strong>v{{ loop.index }}</strong> {% if d.is_primary_resume %}<span class="badge badge-ok">Primary</span>{% endif %}</td>
+                    <td>{{ d.original_filename }}</td>
+                    <td><span class="badge">{{ d.validation_status }}</span></td>
+                    <td>{{ d.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                    <td>
+                      {% if d.storage_path %}
+                        <a class="btn btn-sec btn-sm" href="/documents/{{ d.id }}/view" target="_blank">View</a>
+                        <a class="btn btn-sec btn-sm" href="/documents/{{ d.id }}/download">Download</a>
+                      {% else %}
+                        Not Available
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% else %}
+            <p style="color:var(--muted); font-size:0.9rem;">Not Available</p>
+          {% endif %}
+        </div>
+
+        {% if s.role_screening %}
+          {% set rs = s.role_screening %}
+          <div class="panel" style="margin-top:20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <h3 style="margin:0;">AI Role-Based Screening: {{ rs.applied_job_role }}</h3>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <span class="badge badge-web">Score: {{ rs.resume_matching_score }}/100</span>
+                <span class="badge {% if s.screening_status == 'Accepted – Perfect Match' %}badge-ok{% elif s.screening_status == 'Accepted – Partial Match' %}badge-web{% elif s.screening_status == 'Manual Review Required' %}badge-warn{% else %}badge-bad{% endif %}">
+                  {{ s.screening_status }}
+                </span>
+              </div>
+            </div>
+            <p style="margin:8px 0 12px; font-size:0.92rem;"><strong>AI Screening Summary:</strong> {{ rs.ai_screening_summary }}</p>
+            {% if rs.recruiter_override_note %}
+              <p style="margin:6px 0 12px; font-size:0.9rem;"><strong>Recruiter Override Note:</strong> {{ rs.recruiter_override_note }}</p>
+            {% endif %}
+
+            <div class="detail-grid" style="margin-top:10px;">
+              <div>
+                <div style="font-size:0.82rem; font-weight:600; color:var(--muted); margin-bottom:6px;">Matching Skills ({{ rs.matching_skills|length }})</div>
+                {% for m in rs.matching_skills %}
+                  <span class="pill" title="{{ m.evidence|join('; ') }}">{{ m.skill }} ({{ m.context }})</span>
+                {% else %}
+                  <span style="color:var(--muted); font-size:0.88rem;">None</span>
+                {% endfor %}
+              </div>
+              <div>
+                <div style="font-size:0.82rem; font-weight:600; color:var(--muted); margin-bottom:6px;">Missing Skills ({{ rs.missing_skills|length }})</div>
+                {% for m in rs.missing_skills %}
+                  <span class="badge {% if m.mandatory %}badge-bad{% endif %}" style="margin:2px;">{{ m.skill }}{% if m.mandatory %} *{% endif %}</span>
+                {% else %}
+                  <span style="color:var(--muted); font-size:0.88rem;">None</span>
+                {% endfor %}
+              </div>
+            </div>
+
+            {% if rs.relevant_projects %}
+              <div style="margin-top:14px;">
+                <div style="font-size:0.82rem; font-weight:600; color:var(--muted); margin-bottom:6px;">Relevant Projects</div>
+                <ul style="margin:0 0 0 18px; padding:0; font-size:0.88rem;">
+                  {% for pr in rs.relevant_projects %}<li style="margin-bottom:4px;">{{ pr }}</li>{% endfor %}
+                </ul>
+              </div>
+            {% endif %}
+
+          </div>
+        {% endif %}
+
+        {% if detail.scheduling %}
+          {% set sc = detail.scheduling %}
+          <div style="margin-top:20px;" id="interview-scheduling">
+            <h3>Interview Scheduling (Phase 2)</h3>
+            {% for r in sc.rounds %}
+              <div style="font-size:0.88rem; margin-bottom:6px;">
+                <strong>{{ r.name }}</strong> &middot; {{ r.type|lower }} &middot; {{ r.duration }} min &middot; {{ r.tz }}
+                &middot; approver: {{ r.coordinator }} &middot; interviewers: {{ r.interviewers|join(', ') }}
+                <span class="badge {% if r.status in ('SCHEDULED', 'COMPLETED') %}badge-ok{% elif r.status == 'ON_HOLD' %}badge-warn{% endif %}">{{ r.status }}</span>
+              </div>
+            {% endfor %}
+            {% for iv in sc.interviews %}
+              <div class="panel" style="margin:10px 0; border:1px solid var(--border); padding:10px 14px; border-radius:8px; {% if iv.status in ('SCHEDULED', 'COMPLETED') %}background:#f0fdf4;{% endif %}">
+                <strong>{{ iv.round }}: {{ iv.when }}</strong>
+                <span class="badge {% if iv.status in ('SCHEDULED', 'COMPLETED') %}badge-ok{% else %}badge-warn{% endif %}">{{ iv.status }}</span><br />
+                {% if iv.meet_url %}Google Meet: <a href="{{ iv.meet_url }}" target="_blank" rel="noopener">{{ iv.meet_url }}</a>{% endif %}
+                <span style="color:var(--muted); font-size:0.8rem;">&nbsp; {{ iv.id }} &middot; event {{ iv.event_id or '-' }}</span>
+              </div>
+            {% endfor %}
+            {% if sc.latest_pref %}
+              <div style="margin:10px 0; padding:12px 14px; border-radius:8px; background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #2563eb; font-size:0.88rem;">
+                <strong style="color:#1e3a8a;">Candidate Preferred Interview Slot</strong>
+                <span style="color:var(--muted); font-size:0.8rem;">({{ sc.latest_pref.request_id }})</span><br />
+                {% if sc.latest_pref.date_display %}<span><strong>Date:</strong> {{ sc.latest_pref.date_display }} &middot; </span>{% endif %}
+                {% if sc.latest_pref.time_display %}<span><strong>Time:</strong> {{ sc.latest_pref.time_display }} &middot; </span>{% endif %}
+                <span><strong>Timezone:</strong> {{ sc.latest_pref.tz }}</span>
+                {% if sc.latest_pref.raw and not sc.latest_pref.date_display %}<div>{{ sc.latest_pref.raw }}</div>{% endif %}
+              </div>
+            {% endif %}
+            <table>
+              <thead><tr><th>#</th><th>Type</th><th>Status</th><th>Admin</th><th>Candidate preference</th><th>Created (UTC)</th></tr></thead>
+              <tbody>
+                {% for r in sc.requests %}
+                  <tr>
+                    <td>{{ r.attempt }}</td><td>{{ r.kind }}</td>
+                    <td><span class="badge">{{ r.label }}</span></td>
+                    <td>{{ r.admin }}</td><td>{{ r.preference or '-' }}</td>
+                    <td>{{ r.created.strftime('%Y-%m-%d %H:%M') }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% if sc.offers %}
+              <div style="margin-top:10px; font-size:0.86rem;">
+                <strong>Offers sent to candidate (admin-approved slots only)</strong>
+                {% for o in sc.offers %}
+                  <div style="margin:4px 0;">{{ o.id }} <span class="badge {% if o.status == 'EXPIRED' %}badge-warn{% endif %}">{{ o.status }}</span>
+                    <span style="color:var(--muted); font-size:0.8rem;">(expires {{ o.expires.strftime('%Y-%m-%d %H:%M UTC') }})</span>
+                    {% for x in o.options %}<br />&nbsp;&nbsp;Option {{ x.n }}: {{ x.when }}{% if x.selected %} <strong>(accepted)</strong>{% endif %}{% endfor %}
+                    {% if o.status == 'EXPIRED' and not sc.interviews %}
+                      <form method="post" action="/dashboard/{{ detail.app.id }}/scheduling/resend" style="margin-top:6px;">
+                        <button type="submit" class="btn btn-primary" style="padding:5px 12px; font-size:0.82rem;">Resend Scheduling Offer</button>
+                      </form>
+                    {% endif %}
+                  </div>
+                {% endfor %}
+              </div>
+            {% endif %}
+            <details style="margin-top:8px;"><summary style="cursor:pointer; font-size:0.86rem;">Scheduling audit trail ({{ sc.events|length }})</summary>
+              <table><tbody>
+                {% for e in sc.events %}
+                  <tr><td>{{ e.at.strftime('%m-%d %H:%M:%S') }}</td><td>{{ e.type }}</td><td>{% if e.to %}{{ e.from or '' }} &rarr; {{ e.to }}{% endif %}</td><td>{{ e.actor }}</td></tr>
+                {% endfor %}
+              </tbody></table>
+            </details>
+          </div>
+        {% endif %}
+
+        {% if detail.phase3 %}
+          <div style="margin-top:20px; padding:14px 16px; border:1px solid var(--border); border-radius:10px; background:#f8fafc;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <h3 style="margin:0;">Phase 3: Common Question Bank &amp; AI Interview</h3>
+            </div>
+
+            {% if detail.phase3.common_bank %}
+              <div style="margin-top:12px; padding:12px; background:#fff; border:1px solid var(--border); border-radius:8px; font-size:0.86rem;">
+                <div style="margin-bottom:8px;">
+                  <strong>Candidate:</strong> {{ detail.std.candidate_name or detail.candidate.full_name }} ({{ detail.candidate.id }}) &middot;
+                  <strong>Applied Role:</strong> {{ detail.job.title if detail.job else detail.app.job_id }} &middot;
+                  <strong>Experience:</strong> {{ detail.std.experience_level or 'N/A' }}
+                  {% if detail.phase3.required_skills %}
+                    <br /><strong>Required Skills:</strong> {{ detail.phase3.required_skills|join(', ') }}
+                  {% endif %}
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px; border:1px solid #2563eb; border-radius:8px; background:#eff6ff;">
+                  <div>
+                    <div style="font-weight:700; color:#1e40af;">Common Question Bank – {{ detail.job.title if detail.job else detail.app.job_id }} (v{{ detail.phase3.common_bank.version }})</div>
+                    <div style="color:var(--muted); font-size:0.8rem; margin-top:2px;">
+                      Total Questions: {{ detail.phase3.common_bank.total }} (Standard: {{ detail.phase3.common_bank.standard_count }} &middot; Practical: {{ detail.phase3.common_bank.practical_count }}) &middot;
+                      KB Reference Answers: {{ detail.phase3.common_bank.with_reference_answer }} &middot;
+                      Basic {{ detail.phase3.common_bank.difficulty_distribution.BASIC }}, Intermediate {{ detail.phase3.common_bank.difficulty_distribution.INTERMEDIATE }}, Advanced {{ detail.phase3.common_bank.difficulty_distribution.ADVANCED }}
+                    </div>
+                  </div>
+                  <a class="btn btn-sec btn-sm" href="/admin/kb/{{ detail.app.job_id }}/questions">Manage Common Question Bank</a>
+                </div>
+              </div>
+            {% endif %}
+
+            {% for ps in detail.phase3.sessions %}
+              <div style="margin-top:10px; padding:12px; background:#fff; border:1px solid var(--border); border-radius:8px; font-size:0.88rem;">
+                <div><strong>Session:</strong> {{ ps.id }} &middot; <span class="badge">{{ ps.status }}</span> &middot; <span class="badge">Common Bank (v{{ ps.question_bank_version }})</span> &middot; <strong>VTab Room:</strong> {{ ps.room_name }}</div>
+                <div style="margin-top:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <strong>Live Interview:</strong>
+                  <span class="badge" style="background:{% if ps.meeting_status == 'LIVE' %}#dcfce7; color:#166534{% elif ps.meeting_status == 'LIVE_ENDED' %}#fee2e2; color:#991b1b{% else %}#f1f5f9; color:#334155{% endif %};">{{ 'Live' if ps.meeting_status == 'LIVE' else ('Live Ended' if ps.meeting_status == 'LIVE_ENDED' else ps.meeting_status|title) }}</span>
+                  {% if ps.meeting_status not in ['LIVE_ENDED', 'RESCHEDULED'] and loop.first %}
+                    <a class="btn btn-sm" style="background:#ea580c; color:#fff;" href="/dashboard/{{ detail.app.id }}/interview/live" target="vtab-screen1-{{ ps.id }}" rel="noopener">Open Live Interview (Recruiter Screens)</a>
+                  {% endif %}
+                  {% if ps.live_report %}
+                    <span class="badge" style="background:#fff7ed; color:#9a3412;">AI Score {{ ps.live_report.total_score }}/{{ ps.live_report.max_score }} ({{ ps.live_report.overall_pct }}%) &middot; {{ ps.live_report.recommendation }}</span>
+                    <a class="btn btn-primary btn-sm" href="/dashboard/{{ detail.app.id }}/interview/{{ ps.id }}/live-report.pdf">Download Live AI Evaluation PDF</a>
+                  {% endif %}
+                </div>
+                {% if ps.report %}
+                  <div style="margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div>
+                      <strong>Factual Interview Report ({{ ps.report.id }}):</strong>
+                      Questions answered: {{ ps.report.summary.questions_answered }} |
+                      Coding runs: {{ ps.report.summary.coding.total_runs }} |
+                      Final code submitted: {{ 'Yes' if ps.report.summary.coding.final_submitted else 'No' }}
+                      {% if ps.report.summary.coding.total_runs > 0 %}
+                        (Visible {{ ps.report.summary.coding.latest_visible_passed }}/{{ ps.report.summary.coding.latest_visible_total }},
+                        Hidden {{ ps.report.summary.coding.latest_hidden_passed }}/{{ ps.report.summary.coding.latest_hidden_total }})
+                      {% endif %}
+                    </div>
+                  </div>
+                  {% if ps.report.evaluation and ps.report.evaluation.categories %}
+                    <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:6px;">
+                      {% for cat in ps.report.evaluation.categories %}
+                        <span class="badge" style="background:#eff6ff; color:#1e3a8a;">{{ cat.name }}: {{ cat.score }}/{{ cat.max }}</span>
+                      {% endfor %}
+                    </div>
+                  {% endif %}
+                  {% if ps.report.summary.answers %}
+                    <details style="margin-top:6px;"><summary style="cursor:pointer;">Captured Answers ({{ ps.report.summary.answers|length }})</summary>
+                      {% for ans in ps.report.summary.answers %}
+                        <div style="margin:6px 0; padding:8px; background:#f8fafc; border-radius:6px;">
+                          <strong>{{ ans.question_id }}</strong> (confidence: {{ ans.confidence }}): {{ ans.raw_transcript }}
+                        </div>
+                      {% endfor %}
+                    </details>
+                  {% endif %}
+                  <form method="post" action="/dashboard/{{ detail.app.id }}/interview/{{ ps.id }}/review" style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <input name="reviewed_by" placeholder="Reviewer email" value="{{ (ps.report.recruiter_review or {}).get('reviewed_by', '') }}" style="padding:5px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.82rem;" />
+                    <input name="override_notes" placeholder="Recruiter review / score notes" value="{{ (ps.report.recruiter_review or {}).get('override_notes', '') }}" style="flex:1; min-width:200px; padding:5px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.82rem;" />
+                    <button type="submit" class="btn btn-sec btn-sm">Save Recruiter Review</button>
+                  </form>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        {% if detail.onboarding %}
+          <div class="panel" style="margin-top:18px; border-color:#16a34a; background:#f8fafc;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <div>
+                <strong style="font-size:1.05rem;">Candidate Selection, Document Verification &amp; Onboarding</strong>
+                <div class="muted" style="font-size:0.82rem;">Current Status:
+                  <span class="badge {% if detail.onboarding.status in ('Selected', 'Onboarding Details', 'Onboarded', 'Joining Instructions Sent', 'Joining Confirmed', 'Joined') %}badge-ok{% elif detail.onboarding.status == 'Rejected' %}badge-bad{% else %}badge-warn{% endif %}">
+                    {{ detail.onboarding.status or detail.std.approval_status }}
+                  </span>
+                </div>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <a class="btn btn-sec btn-sm" href="{{ detail.onboarding.portal_url }}" target="_blank" rel="noopener">Candidate Status Portal</a>
+                {% if detail.onboarding.selected and not detail.onboarding.rejected %}
+                  <a class="btn btn-sec btn-sm" href="{{ detail.onboarding.upload_url }}" target="_blank" rel="noopener">Candidate Document Portal</a>
+                {% endif %}
+              </div>
+            </div>
+
+            <!-- 9-Step Workflow Progress Bar -->
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:6px; margin:10px 0 14px;">
+              {% for stp in detail.onboarding.nine_steps %}
+                <div style="padding:7px 6px; border-radius:6px; font-size:0.74rem; text-align:center; border:1px solid {% if stp.state == 'done' %}#86efac; background:#f0fdf4; color:#166534; font-weight:700{% elif stp.state == 'active' %}#3b82f6; background:#eff6ff; color:#1d4ed8; font-weight:700{% elif stp.state == 'rejected' %}#fca5a5; background:#fef2f2; color:#991b1b; font-weight:700{% else %}#e2e8f0; background:#fff; color:#94a3b8{% endif %};">
+                  {{ stp.n }}. {{ stp.label }}
+                </div>
+              {% endfor %}
+            </div>
+
+            <!-- Step 2: Recruiter Evaluation Review & Approve / Reject -->
+            {% if detail.eval_summary %}
+              <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:0.85rem;">
+                <strong>Evaluation Summary ({{ detail.eval_summary.id }}):</strong>
+                Candidate <strong>{{ detail.std.candidate_name }}</strong> &middot; Role: <strong>{{ detail.std.job_role }}</strong> &middot;
+                AI Recommendation (Advisory Only): <span class="badge badge-warn">{{ detail.eval_summary.recommendation }}</span>
+                {% if detail.eval_summary.weighted_score is not none %} &middot; Rubric Score: <strong>{{ detail.eval_summary.weighted_score }}/10</strong>{% endif %}
+                {% if detail.eval_summary.overall_summary %}<div class="muted" style="margin-top:4px;">{{ detail.eval_summary.overall_summary }}</div>{% endif %}
+              </div>
+            {% endif %}
+
+            {% if not detail.onboarding.selected and not detail.onboarding.rejected %}
+              <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+                <form method="post" action="/dashboard/{{ detail.app.id }}/select" style="display:flex; gap:8px; flex:1; flex-wrap:wrap; align-items:center;">
+                  <input name="note" placeholder="Optional approval / rejection note" style="flex:1; min-width:200px; padding:7px 10px; border:1px solid var(--border); border-radius:6px;" />
+                  <button type="submit" class="btn" style="background:#16a34a; color:#fff;">Approve Candidate</button>
+                  <button type="submit" formaction="/dashboard/{{ detail.app.id }}/reject" class="btn" style="background:#dc2626; color:#fff;">Reject Candidate</button>
+                </form>
+              </div>
+              <div class="muted" style="font-size:0.8rem; margin-top:6px;">Approving sends <strong>Congratulations! You Have Been Selected</strong> + the <strong>Document Verification</strong> upload link.</div>
+            {% elif detail.onboarding.rejected %}
+              <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 14px; color:#991b1b; font-size:0.86rem;">
+                Candidate was <strong>Rejected</strong>. Document verification and onboarding are locked.
+              </div>
+            {% else %}
+              <!-- Step 4-6: Document Verification -->
+              <div style="background:#fff; border:1px solid var(--border); border-radius:8px; padding:12px; margin-top:10px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                  <strong style="font-size:0.92rem;">Document Verification ({{ 'Verified' if detail.onboarding.documents_verified else ('Submitted - Review Required' if detail.onboarding.documents_submitted else 'Awaiting Candidate Upload') }})</strong>
+                  {% if detail.onboarding.doc_deadline %}<span class="muted" style="font-size:0.8rem;">Deadline: {{ detail.onboarding.doc_deadline }}</span>{% endif %}
+                </div>
+                <form method="post" action="/dashboard/{{ detail.app.id }}/onboarding/verify-documents">
+                  <table>
+                    <thead><tr><th>Select</th><th>Document</th><th>Uploaded File</th><th>Status</th><th>View</th><th>Verify</th></tr></thead>
+                    <tbody>
+                      {% for doc in detail.onboarding.documents %}
+                        <tr>
+                          <td>
+                            {% if detail.onboarding.documents_submitted and not detail.onboarding.documents_verified %}
+                              <input type="checkbox" name="correction_docs" value="{{ doc.key }}" />
+                            {% else %}-{% endif %}
+                          </td>
+                          <td>{{ doc.label }} *</td>
+                          <td>{{ doc.filename or '-' }}</td>
+                          <td><span class="badge {% if doc.status in ('UPLOADED', 'VERIFIED') %}badge-ok{% elif doc.status == 'CORRECTION_REQUIRED' %}badge-warn{% elif doc.status == 'REJECTED' %}badge-bad{% else %}badge-warn{% endif %}">{{ doc.status }}</span></td>
+                          <td>
+                            {% if doc.filename %}
+                              <a class="btn btn-sec btn-sm" href="/dashboard/{{ detail.app.id }}/onboarding/documents/{{ doc.key }}" target="_blank" rel="noopener">View</a>
+                            {% else %}-{% endif %}
+                          </td>
+                          <td style="white-space:nowrap;">
+                            {% if detail.onboarding.documents_submitted and not detail.onboarding.documents_verified and doc.status != 'VERIFIED' %}
+                              <button type="submit" name="action" value="APPROVE_ONE:{{ doc.key }}" class="btn btn-sm" style="background:#16a34a; color:#fff;">Approve</button>
+                              <button type="submit" name="action" value="CORRECT_ONE:{{ doc.key }}" class="btn btn-sm" style="background:#d97706; color:#fff;">Correction</button>
+                            {% else %}-{% endif %}
+                          </td>
+                        </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                  {% if detail.onboarding.documents_submitted and not detail.onboarding.documents_verified %}
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px;">
+                      <input name="note" placeholder="Verification / correction reason (optional)" style="flex:1; min-width:200px; padding:7px 10px; border:1px solid var(--border); border-radius:6px;" />
+                      <button type="submit" name="action" value="APPROVE" class="btn" style="background:#16a34a; color:#fff;">Approve Documents</button>
+                      <button type="submit" name="action" value="REQUEST_CORRECTION" class="btn" style="background:#d97706; color:#fff;">Request Document Correction</button>
+                      <button type="submit" name="action" value="REJECT" class="btn" style="background:#dc2626; color:#fff;">Reject Documents</button>
+                    </div>
+                  {% endif %}
+                </form>
+              </div>
+
+              <!-- Step 7: Auto-Populated Onboarding Form (Unlocked after Document Verification) -->
+              {% if detail.onboarding.documents_verified and not detail.onboarding.onboarded %}
+                <div style="background:#fff; border:1px solid #2563eb; border-radius:8px; padding:14px; margin-top:12px;">
+                  <strong style="font-size:0.95rem; color:#1e40af;">Onboarding Details Form (Auto-Populated)</strong>
+                  <div class="muted" style="font-size:0.8rem; margin-bottom:10px;">
+                    Candidate: <strong>{{ detail.onboarding.form.candidate_name }}</strong> ({{ detail.onboarding.form.candidate_email }}) &middot;
+                    App ID: <code>{{ detail.onboarding.form.application_id }}</code> &middot;
+                    Documents: <span class="badge badge-ok">{{ detail.onboarding.form.verified_doc_status }}</span>
+                  </div>
+                  <form method="post" action="/dashboard/{{ detail.app.id }}/onboarding/approve-send" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px; font-size:0.84rem;">
+                    <label>Role / Designation *<br /><input name="role_designation" value="{{ detail.onboarding.form.role_designation }}" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label>Department<br /><input name="department" value="{{ detail.onboarding.form.department }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label>Joining Date *<br /><input type="date" name="joining_date" value="{{ detail.onboarding.form.joining_date }}" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label>Work Location / Work Mode *<br /><input name="work_location" value="{{ detail.onboarding.form.work_location }}" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label>Reporting Manager *<br /><input name="reporting_manager" value="{{ detail.onboarding.form.reporting_manager }}" placeholder="Manager Name" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label>Reporting Manager Contact<br /><input name="reporting_manager_contact" value="{{ detail.onboarding.form.reporting_manager_contact }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label>Document Submission Deadline<br /><input type="date" name="document_submission_deadline" value="{{ detail.onboarding.form.document_submission_deadline }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label>Candidate Response Deadline<br /><input type="date" name="candidate_response_deadline" value="{{ detail.onboarding.form.candidate_response_deadline }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label>Document Submission Method<br /><input name="document_submission_method" value="{{ detail.onboarding.form.document_submission_method }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label>HR Contact Email *<br /><input type="email" name="hr_contact_email" value="{{ detail.onboarding.form.hr_contact_email }}" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
+                    <label style="grid-column:1/-1;">Required Documents<br /><textarea name="required_documents" rows="2" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;">{{ detail.onboarding.form.required_documents }}</textarea></label>
+                    <label style="grid-column:1/-1;">Onboarding Instructions *<br /><textarea name="onboarding_instructions" rows="2" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;">{{ detail.onboarding.form.onboarding_instructions }}</textarea></label>
+                    <div style="grid-column:1/-1;">
+                      <button type="submit" class="btn" style="background:#16a34a; color:#fff;">Approve &amp; Send Onboarding Email</button>
+                    </div>
+                  </form>
+                </div>
+              {% endif %}
+
+              <!-- Step 8-9: Confirmed Summary & Further Joining Progress -->
+              {% if detail.onboarding.onboarded %}
+                <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:12px; margin-top:12px; font-size:0.86rem;">
+                  <strong>Confirmed Onboarding Summary:</strong>
+                  {{ detail.onboarding.onboarding_details.role_designation }} ({{ detail.onboarding.onboarding_details.department }}) &middot;
+                  Joining: <strong>{{ detail.onboarding.onboarding_details.joining_date }}</strong> &middot;
+                  Location: {{ detail.onboarding.onboarding_details.work_location }} &middot;
+                  Manager: {{ detail.onboarding.onboarding_details.reporting_manager }}
+                </div>
+                <form method="post" action="/dashboard/{{ detail.app.id }}/onboarding/status" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px;">
+                  <select name="status" style="padding:7px 10px; border:1px solid var(--border); border-radius:6px;">
+                    {% for st in detail.onboarding.joining_statuses %}
+                      <option value="{{ st }}" {% if st == detail.onboarding.status %}selected{% endif %}>{{ st }}</option>
+                    {% endfor %}
+                  </select>
+                  <input name="note" placeholder="Joining update note (optional)" style="flex:1; min-width:200px; padding:7px 10px; border:1px solid var(--border); border-radius:6px;" />
+                  <button type="submit" class="btn btn-primary">Update Joining Status &amp; Notify Candidate</button>
+                </form>
+              {% endif %}
+            {% endif %}
+
+            {% if detail.onboarding.emails %}
+              <div style="margin-top:14px;">
+                <strong style="font-size:0.88rem;">Selection, Document &amp; Onboarding Email History</strong>
+                <table style="margin-top:6px;">
+                  <thead><tr><th>Subject</th><th>Recipient</th><th>Delivery Status</th><th>Sent / Created (UTC)</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {% for em in detail.onboarding.emails %}
+                      <tr>
+                        <td>{{ em.subject }}</td>
+                        <td>{{ em.to_addr }}</td>
+                        <td>
+                          <span class="badge {% if em.status == 'SENT' %}badge-ok{% elif em.status in ('FAILED', 'DEAD') %}badge-bad{% else %}badge-warn{% endif %}">{{ em.status }}</span>
+                          {% if em.last_error %}<div class="muted" style="font-size:0.75rem;">{{ em.last_error[:90] }}</div>{% endif %}
+                        </td>
+                        <td>{{ (em.sent_at or em.created_at).strftime('%Y-%m-%d %H:%M') }}</td>
+                        <td>
+                          {% if em.status == 'DEAD' or (em.status == 'PENDING' and em.last_error) %}
+                            <form method="post" action="/dashboard/{{ detail.app.id }}/onboarding/retry-email/{{ em.id }}" style="margin:0;">
+                              <button type="submit" class="btn btn-sec btn-sm">Retry Send</button>
+                            </form>
+                          {% else %}
+                            <span class="muted">-</span>
+                          {% endif %}
+                        </td>
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            {% endif %}
+          </div>
+        {% endif %}
+
+        {% if detail.approvals %}
+          <div style="margin-top:20px;">
+            <h3>Approval History</h3>
+            <table>
+              <thead>
+                <tr><th>Approval ID</th><th>Status</th><th>Decision</th><th>Approver</th><th>Decided At (UTC)</th><th>Note</th></tr>
+              </thead>
+              <tbody>
+                {% for ap in detail.approvals %}
+                  <tr>
+                    <td>{{ ap.id }}</td>
+                    <td><span class="badge">{{ ap.status }}</span></td>
+                    <td><strong>{{ ap.decision or '-' }}</strong></td>
+                    <td>{{ ap.decided_by or (ap.reviewers|join(', ')) }}</td>
+                    <td>{{ ap.decided_at.strftime('%Y-%m-%d %H:%M') if ap.decided_at else '-' }}</td>
+                    <td>{{ ap.decision_note or '-' }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% endif %}
+
+        {% if (detail.active_approval and detail.app.state == 'APPROVAL_PENDING') or detail.app.state in ('JOB_MATCH_REVIEW', 'IDENTITY_REVIEW', 'SCREENING_REVIEW') %}
+          <div class="panel" style="margin-top:20px; border:2px solid #cbd5e1; background:#ffffff;">
+            <h3>Final Recruiter Approval Decision</h3>
+            <form method="post" action="/dashboard/{{ detail.app.id }}/decide">
+              <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:14px;">
+                <label style="font-size:0.86rem; font-weight:600; color:var(--muted);">Authorized Reviewer:</label>
+                <select name="reviewer">
+                  {% set rv_list = detail.active_approval.reviewers if detail.active_approval else approver_allowlist %}
+                  {% for rv in rv_list %}
+                    <option value="{{ rv }}" {% if verified_reviewer == rv %}selected{% endif %}>{{ rv }}</option>
+                  {% endfor %}
+                </select>
+                <input name="note" placeholder="Optional approval or rejection note" style="flex:1; min-width:220px;" />
+              </div>
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                {% if detail.active_approval and detail.app.state == 'APPROVAL_PENDING' %}
+                  <button type="submit" name="decision" value="SHORTLIST" class="btn btn-success">&#10003; Approve</button>
+                {% endif %}
+                <button type="submit" name="decision" value="REJECT" class="btn btn-danger">&#10005; Reject</button>
+              </div>
+            </form>
+          </div>
+        {% endif %}
+
+        {% if detail.inbound_emails %}
+          <div style="margin-top:20px;">
+            <h3>Original Candidate Email(s)</h3>
+            {% for em in detail.inbound_emails %}
+              <details {% if loop.first %}open{% endif %} style="margin-bottom:10px; border:1px solid var(--border); border-radius:8px; padding:10px 14px; background:#f8fafc;">
+                <summary style="cursor:pointer; font-weight:600; font-size:0.9rem;">
+                  {{ em.subject or '(No Subject)' }} — From: {{ em.from_name or '' }} &lt;{{ em.from_addr }}&gt; ({{ em.received_at.strftime('%Y-%m-%d %H:%M UTC') }})
+                </summary>
+                <pre class="email-body">{{ em.body_text or 'Not Available' }}</pre>
+              </details>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    <div class="card">
+      {% if not detail and flash_msg %}
+        <div class="alert alert-ok">{{ flash_msg }}</div>
+      {% endif %}
+      {% if not detail and flash_err %}
+        <div class="alert alert-err">{{ flash_err }}</div>
+      {% endif %}
+
+      <div class="card-header">
+        <h2>Incoming Candidate Applications</h2>
+        <span style="font-size:0.84rem; color:var(--muted);">Showing {{ applications|length }} record(s)</span>
+      </div>
+
+      {% if applications %}
+        <table>
+          <thead>
+            <tr>
+              <th>Candidate</th>
+              <th>Job Role</th>
+              <th>Experience</th>
+              <th>Skills</th>
+              <th>Resume</th>
+              <th>Score &amp; Status</th>
+              <th>Match / Miss</th>
+              <th>Received (UTC)</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for a in applications %}
+              <tr>
+                <td>
+                  <a class="link" href="/dashboard/{{ a.id }}">{{ a.candidate_name }}</a><br />
+                  <small style="color:var(--muted);">{{ a.email }}</small><br />
+                  <span class="badge {% if a.approval_status in ('Approved', 'Interview Completed', 'Selected', 'Onboarding Initiated', 'Documents Submitted', 'Onboarding Completed', 'Joined') %}badge-ok{% elif a.approval_status == 'Rejected' %}badge-bad{% else %}badge-warn{% endif %}" style="margin-top:4px;">{{ a.approval_status }}</span>
+                </td>
+                <td><strong>{{ a.job_role }}</strong></td>
+                <td>{{ a.total_experience }}<br /><small style="color:var(--muted);">{{ a.experience_level }}</small></td>
+                <td>
+                  {% if a.technical_skills %}
+                    {% for sk in a.technical_skills[:5] %}<span class="pill">{{ sk }}</span>{% endfor %}
+                  {% else %}
+                    <span style="color:var(--muted);">Not Available</span>
+                  {% endif %}
+                </td>
+                <td style="white-space:nowrap;">
+                  {% if a.primary_doc and a.primary_doc.storage_path %}
+                    <a class="link" href="/documents/{{ a.primary_doc.id }}/view" target="_blank">View</a> /
+                    <a class="link" href="/documents/{{ a.primary_doc.id }}/download">Download</a>
+                    {% if a.doc_count > 1 %}<br /><small style="color:var(--muted);">({{ a.doc_count }} versions)</small>{% endif %}
+                  {% else %}
+                    <span style="color:var(--muted);">Not Available</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if a.matching_score is not none %}
+                    <strong>{{ a.matching_score }}/100</strong><br />
+                    <span class="badge {% if a.screening_status == 'Accepted – Perfect Match' %}badge-ok{% elif a.screening_status == 'Accepted – Partial Match' %}badge-web{% elif a.screening_status == 'Manual Review Required' %}badge-warn{% else %}badge-bad{% endif %}">
+                      {{ a.screening_status }}
+                    </span>
+                  {% else %}
+                    <span class="badge badge-warn">{{ a.screening_status }}</span>
+                  {% endif %}
+                </td>
+                <td style="white-space:nowrap;">
+                  <small><strong>Match:</strong> {{ a.matching_skills|length }}<br /><strong>Miss:</strong> {{ a.missing_skills|length }}</small>
+                </td>
+                <td style="white-space:nowrap;">{{ a.received_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td style="white-space:nowrap;">
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <a class="btn btn-sec btn-sm" href="/dashboard/{{ a.id }}">View</a>
+                    <form method="post" action="/dashboard/{{ a.id }}/delete" style="margin:0;"
+                          onsubmit="return confirm('Delete candidate {{ a.candidate_name }} ({{ a.id }}) and associated resume files? Activity logs will be preserved.');">
+                      <input type="hidden" name="reviewer" value="{{ approver_allowlist[0] if approver_allowlist else '' }}" />
+                      <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p style="color:var(--muted); margin:8px 0;">No candidate emails processed yet. Send a resume to <code>{{ mailbox }}</code> and click <strong>Check New Emails</strong>.</p>
+      {% endif %}
+    </div>
+  </main>
+  {% if not detail %}
+  <script>
+    (function () {
+      var liveMsg = document.getElementById("live-msg");
+      var reloadTimer = null;
+      function scheduleReload() {
+        if (reloadTimer) return;
+        reloadTimer = setTimeout(function () { window.location.reload(); }, 800);
+      }
+      if (window.EventSource) {
+        var es = new EventSource("/events/stream");
+        es.onmessage = function (ev) {
+          try {
+            var d = JSON.parse(ev.data);
+            if (liveMsg) {
+              liveMsg.textContent = "[" + d.ts + "] " + d.stage + (d.candidate_name ? " (" + d.candidate_name + ")" : "") + ": " + d.message;
+            }
+            scheduleReload();
+          } catch (e) {}
+        };
+        es.onerror = function () {
+          setTimeout(function () { window.location.reload(); }, 10000);
+        };
+      } else {
+        setTimeout(function () { window.location.reload(); }, 5000);
+      }
+    })();
+  </script>
+  {% endif %}
+</body>
+</html>

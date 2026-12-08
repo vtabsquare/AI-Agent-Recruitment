@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Knowledge Base – {{ company_name }}</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --border: #e2e8f0;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      background: #0f172a;
+      color: #fff;
+      padding: 14px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      border-bottom: 1px solid #1e293b;
+    }
+    header .brand { font-size: 1.08rem; font-weight: 700; letter-spacing: -0.01em; }
+    header nav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    header nav a {
+      color: #cbd5e1;
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 8px;
+      transition: background 0.15s, color 0.15s;
+    }
+    header nav a:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+    header nav a.active { background: #2563eb; color: #fff; font-weight: 600; }
+    .container { max-width: 1260px; margin: 28px auto; padding: 0 20px 56px; }
+    .page-head { margin-bottom: 20px; }
+    .page-head h1 { margin: 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+    .page-head p { margin: 2px 0 0; color: var(--muted); font-size: 0.92rem; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow);
+      overflow-x: auto;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-header h2 { margin: 0; font-size: 1.12rem; font-weight: 700; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+    .full { grid-column: 1 / -1; }
+    label { display: block; font-size: 0.82rem; font-weight: 600; color: #334155; margin-bottom: 5px; }
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.9rem;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text);
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: 2px solid rgba(37, 99, 235, 0.25);
+      border-color: var(--primary);
+    }
+    .btn {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 18px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .btn-sec { background: #f1f5f9; color: #1e293b; border: 1px solid var(--border); }
+    .btn-sec:hover { background: #e2e8f0; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover { background: #b91c1c; }
+    .btn-sm { padding: 6px 11px; font-size: 0.8rem; }
+    .pill {
+      display: inline-block;
+      background: #f1f5f9;
+      border: 1px solid var(--border);
+      color: #334155;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.76rem;
+      font-weight: 500;
+      margin: 2px 3px 2px 0;
+    }
+    .pill-mand { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      background: #e2e8f0;
+      color: #334155;
+    }
+    .badge-active { background: #dcfce7; color: #166534; }
+    .badge-paused { background: #fef3c7; color: #92400e; }
+    .alert { padding: 12px 16px; border-radius: 8px; margin-bottom: 18px; font-size: 0.92rem; font-weight: 600; }
+    .alert-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .alert-err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 12px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th {
+      font-size: 0.74rem;
+      color: var(--muted);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: #f8fafc;
+    }
+    tbody tr:hover td { background: #f8fafc; }
+    @media (max-width: 760px) { .grid, .grid-5 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">{{ company_name }} – Admin Role Knowledge Base</div>
+    <nav>
+      <a href="/dashboard">Recruitment Dashboard</a>
+      <a href="/admin/kb" class="active">Admin Knowledge Base</a>
+      <a href="/activity-logs">Activity Logs</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div class="page-head">
+      <h1>Role-Based Knowledge Base</h1>
+      <p>Configure job roles, mandatory &amp; optional keywords, experience ranges, responsibilities, and AI screening weightages.</p>
+    </div>
+
+    {% if success %}
+      <div class="alert alert-ok">{{ success }}</div>
+    {% endif %}
+    {% if errors %}
+      <div class="alert alert-err">
+        <strong>Validation Errors:</strong>
+        <ul style="margin:6px 0 0 18px;">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
+
+    <div class="card">
+      <div class="card-header">
+        <h2>{% if editing %}Edit Role: {{ editing.title }}{% else %}Add / Update Job Role Knowledge Base{% endif %}</h2>
+        {% if editing %}<a href="/admin/kb" class="btn btn-sec btn-sm">Cancel Edit</a>{% endif %}
+      </div>
+      <form method="post" action="/admin/kb">
+        <div class="grid">
+          <div>
+            <label for="job_id">Job ID</label>
+            <input id="job_id" name="job_id" required placeholder="e.g. JOB-ML-ENGINEER"
+                   value="{{ editing.job_id if editing else '' }}" />
+          </div>
+          <div>
+            <label for="title">Job Title</label>
+            <input id="title" name="title" required placeholder="e.g. Machine Learning Engineer"
+                   value="{{ editing.title if editing else '' }}" />
+          </div>
+          <div>
+            <label for="department">Department</label>
+            <input id="department" name="department" placeholder="e.g. Engineering"
+                   value="{{ editing.department if editing else '' }}" />
+          </div>
+          <div>
+            <label for="location">Location</label>
+            <input id="location" name="location" placeholder="e.g. Chennai / Remote"
+                   value="{{ editing.location if editing else '' }}" />
+          </div>
+          <div>
+            <label for="status">Opening Status</label>
+            <select id="status" name="status">
+              {% for st in ('ACTIVE', 'PAUSED', 'CLOSED') %}
+                <option value="{{ st }}" {% if editing and editing.status == st %}selected{% endif %}>{{ st }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="experience_level">Experience Level</label>
+            <select id="experience_level" name="experience_level">
+              {% for lvl in experience_levels %}
+                <option value="{{ lvl }}" {% if editing and editing.experience_level == lvl %}selected{% endif %}>{{ lvl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="min_experience_years">Min Experience (Years)</label>
+            <input id="min_experience_years" name="min_experience_years" type="number" step="0.5" min="0"
+                   value="{{ editing.min_experience_years if editing else 2 }}" />
+          </div>
+          <div>
+            <label for="max_experience_years">Max Experience (Years)</label>
+            <input id="max_experience_years" name="max_experience_years" type="number" step="0.5" min="0"
+                   value="{{ editing.max_experience_years if editing else 5 }}" />
+          </div>
+          <div class="full">
+            <label for="aliases">Title Aliases (comma-separated)</label>
+            <input id="aliases" name="aliases" placeholder="e.g. Data Engineer, Big Data Engineer"
+                   value="{{ editing.aliases|join(', ') if editing else '' }}" />
+          </div>
+          <div class="full">
+            <label for="mandatory_skills">Mandatory Technical Skills / Keywords (comma-separated)</label>
+            <textarea id="mandatory_skills" name="mandatory_skills" rows="2"
+                      placeholder="e.g. Python, SQL, ETL / ELT, Apache Spark">{{ editing.mandatory_skills|join(', ') if editing else '' }}</textarea>
+          </div>
+          <div class="full">
+            <label for="optional_skills">Optional / Preferred Skills (comma-separated)</label>
+            <textarea id="optional_skills" name="optional_skills" rows="2"
+                      placeholder="e.g. Databricks, AWS, Snowflake">{{ editing.optional_skills|join(', ') if editing else '' }}</textarea>
+          </div>
+          <div class="full">
+            <label for="responsibilities">Role Responsibilities (one per line)</label>
+            <textarea id="responsibilities" name="responsibilities" rows="3"
+                      placeholder="Design and build scalable data pipelines">{{ editing.responsibilities|join('\n') if editing else '' }}</textarea>
+          </div>
+          <div class="full">
+            <label>Screening Score Weightages (must sum to 100%)</label>
+            <div class="grid-5">
+              <div><label>Technical Skills %</label><input type="number" name="w_technical_skills" value="{{ editing.weightages.technical_skills if editing else 40 }}" /></div>
+              <div><label>Experience %</label><input type="number" name="w_relevant_experience" value="{{ editing.weightages.relevant_experience if editing else 25 }}" /></div>
+              <div><label>Projects %</label><input type="number" name="w_project_experience" value="{{ editing.weightages.project_experience if editing else 20 }}" /></div>
+              <div><label>Responsibilities %</label><input type="number" name="w_role_responsibilities" value="{{ editing.weightages.role_responsibilities if editing else 10 }}" /></div>
+              <div><label>Education %</label><input type="number" name="w_education_certification" value="{{ editing.weightages.education_certification if editing else 5 }}" /></div>
+            </div>
+          </div>
+          <div class="full">
+            <label for="public_description">Public Description</label>
+            <input id="public_description" name="public_description"
+                   value="{{ editing.public_description if editing else '' }}" />
+          </div>
+          <div>
+            <label for="verbal_question_count">Verbal Questions / Interview</label>
+            <input id="verbal_question_count" name="verbal_question_count" type="number" min="1" max="50"
+                   value="{{ editing.verbal_question_count if editing else 15 }}" />
+          </div>
+          <div>
+            <label for="coding_question_count">Coding Questions / Interview</label>
+            <input id="coding_question_count" name="coding_question_count" type="number" min="0" max="15"
+                   value="{{ editing.coding_question_count if editing else 5 }}" />
+          </div>
+          <div>
+            <label for="programming_languages">Programming Languages (comma-separated)</label>
+            <input id="programming_languages" name="programming_languages"
+                   value="{{ editing.programming_languages|join(', ') if editing else 'python, java' }}" />
+          </div>
+          <div>
+            <label for="sql_dialects">SQL Dialects (comma-separated)</label>
+            <input id="sql_dialects" name="sql_dialects"
+                   value="{{ editing.sql_dialects|join(', ') if editing else 'postgresql, mysql, sqlserver' }}" />
+          </div>
+        </div>
+        <div style="margin-top:18px; display:flex; gap:10px;">
+          <button type="submit" class="btn">Save Role Knowledge Base</button>
+          {% if editing %}<a href="/admin/kb" class="btn btn-sec">Cancel Edit</a>{% endif %}
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Configured Job Roles ({{ roles|length }})</h2>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Role &amp; Status</th>
+            <th>Level &amp; Experience</th>
+            <th>Mandatory Skills</th>
+            <th>Optional Skills</th>
+            <th>Weightages &amp; Responsibilities</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in roles %}
+            <tr>
+              <td>
+                <strong>{{ r.title }}</strong>
+                <span class="badge {% if r.status == 'ACTIVE' %}badge-active{% elif r.status == 'PAUSED' %}badge-paused{% endif %}" style="margin-left:4px;">{{ r.status }}</span>
+                <br /><small style="color:var(--muted);">{{ r.job_id }}</small>
+                {% if r.department or r.location %}
+                  <br /><small style="color:var(--muted);">{{ r.department }}{% if r.department and r.location %} · {% endif %}{{ r.location }}</small>
+                {% endif %}
+              </td>
+              <td style="white-space:nowrap;">
+                <strong>{{ r.experience_level }}</strong><br />
+                <small style="color:var(--muted);">{{ r.min_experience_years }}–{{ r.max_experience_years }} yrs</small>
+              </td>
+              <td>{% for s in r.mandatory_skills %}<span class="pill pill-mand">{{ s }}</span>{% endfor %}</td>
+              <td>{% for s in r.optional_skills %}<span class="pill">{{ s }}</span>{% endfor %}</td>
+              <td>
+                <small style="color:var(--muted);">Skills {{ r.weightages.technical_skills }}% · Exp {{ r.weightages.relevant_experience }}% · Proj {{ r.weightages.project_experience }}% · Resp {{ r.weightages.role_responsibilities }}% · Edu {{ r.weightages.education_certification }}%</small>
+                {% if r.responsibilities %}
+                  <details style="margin-top:6px;">
+                    <summary style="cursor:pointer; font-size:0.8rem; font-weight:600; color:var(--primary);">Responsibilities ({{ r.responsibilities|length }})</summary>
+                    <ul style="margin:4px 0 0 16px; padding:0; font-size:0.8rem;">{% for resp in r.responsibilities %}<li>{{ resp }}</li>{% endfor %}</ul>
+                  </details>
+                {% endif %}
+              </td>
+              <td style="white-space:nowrap;">
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <a class="btn btn-sec btn-sm" href="/admin/kb/{{ r.job_id }}/questions">Question Bank</a>
+                  <a class="btn btn-sec btn-sm" href="/admin/kb?edit={{ r.job_id }}">Edit</a>
+                  <form method="post" action="/admin/kb/{{ r.job_id }}/delete" style="margin:0;"
+                        onsubmit="return confirm('Are you sure you want to delete role {{ r.title }} ({{ r.job_id }}) from the Knowledge Base?');">
+                    <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,6 @@
+version: p4v1
+subject: [VTAB Phase 4] {title}
+---
+{body}
+
+(Generated automatically by the VTAB Square recruitment agent. Candidates never receive this email.)

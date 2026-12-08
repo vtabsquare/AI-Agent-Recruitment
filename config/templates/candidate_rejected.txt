@@ -1,0 +1,13 @@
+version: v1
+subject: Application Update - {job_title} ({application_ref})
+---
+Dear {candidate_name},
+
+Thank you for taking the time to interview for the {job_title} position at {company_name} (Application ID: {application_ref}).
+
+After careful review, we regret to inform you that we will not be moving forward with your application at this time.
+
+We sincerely appreciate your interest in {company_name} and wish you every success in your career search.
+
+Best regards,
+{company_name} Recruitment Team

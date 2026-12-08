@@ -1,0 +1,16 @@
+version: sched-v1
+subject: Reminder: please choose your interview time - {job_title}
+---
+Dear {candidate_name},
+
+This is a friendly reminder to choose a time for your {round_name} for the {job_title} position.
+
+Available times ({display_tz}):
+{options}
+
+Reply with the option number (e.g. "1"), or with your preferred dates and times. Please reply by {expires_at}.
+
+Offer reference: {offer_ref}
+
+Kind regards,
+{company_name} Recruitment Team

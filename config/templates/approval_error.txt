@@ -1,0 +1,8 @@
+version: v1
+subject: Re: [VTAB Approval] decision NOT accepted
+---
+Your recruitment instruction was NOT accepted and no candidate communication was triggered.
+
+Reason: {reason}
+
+If you believe this is wrong, reply to the original approval email with a single line "DECISION: <...>" at the top, keeping the APPROVAL-TOKEN line in the quoted text.

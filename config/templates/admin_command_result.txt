@@ -1,0 +1,6 @@
+version: v1
+subject: Re: recruitment command {command} - {result}
+---
+Command: {command}
+Result : {result}
+Detail : {detail}

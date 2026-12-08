@@ -1,0 +1,71 @@
+version: v2
+subject: [VTAB Approval] {application_ref} - {job_title} - {candidate_name} [{approval_ref}]
+---
+========================================================================
+CANDIDATE APPLICATION & AI SCREENING FORM (REVIEW REQUIRED)
+========================================================================
+
+--- 1. CANDIDATE INFORMATION ---
+Application ID          : {application_ref}
+Candidate Name          : {candidate_name}
+Email Address           : {candidate_email}
+Phone Number            : {candidate_phone}
+Location                : {candidate_location}
+Applied Job Role        : {job_title} ({job_id})
+Total Experience        : {experience_years} ({experience_level})
+Current Company         : {current_company}
+Educational Qualification: {education}
+Technical Skills        : {technical_skills}
+Email Received Date     : {received_at}
+
+--- 2. AI ROLE-BASED SCREENING REPORT (ADVISORY) ---
+Screening Status        : {screening_status}
+Resume Matching Score   : {matching_score}
+Suggested Outcome       : {suggested_outcome}
+Rubric Score            : {score_text}
+Matching Skills         : {matching_skills}
+Missing Skills          : {missing_skills}
+
+AI Screening Summary:
+{ai_summary}
+
+Relevant Projects:
+{relevant_projects}
+
+--- 3. RUBRIC EVIDENCE & FLAGS ---
+Rubric / Policy         : {rubric_version} / {policy_version}
+Screening Ref           : {screening_ref}
+Expires At              : {expires_at} UTC
+
+{criteria_table}
+
+Strengths:
+{strengths}
+
+Gaps:
+{gaps}
+
+Unknown / Not Evidenced:
+{unknowns}
+
+Clarification Suggested:
+{clarifications}
+
+Warnings / Security Flags:
+{flags}
+
+========================================================================
+REVIEWER DECISION FORM (Reply to this email)
+========================================================================
+On the FIRST line of your reply, enter exactly one decision:
+
+  DECISION: <SHORTLIST or REJECT or REQUEST_MORE_INFORMATION or HUMAN_REVIEW>
+
+Optional fields:
+  NOTE: <internal note, never sent to the candidate>
+  QUESTION: <question to send to the candidate - used with REQUEST_MORE_INFORMATION>
+
+Keep the token line below in your reply (single-use, expires {expires_at} UTC):
+APPROVAL-TOKEN: {token}
+
+Only authorized reviewers for this role can decide. Candidates never see this email.

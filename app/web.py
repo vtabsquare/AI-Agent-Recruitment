@@ -1,0 +1,3147 @@
+"""FastAPI web interface: Standardized Email-Based Recruitment Dashboard & Admin Role KB."""
+from __future__ import annotations
+
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
+from sqlalchemy import select, update
+
+from app.agents.communication import dispatch_outbox, enqueue_email, safe_name
+from app.context import AppContext
+from app.db.models import (
+    AgentTask, Application, ApprovalRequest, Candidate, CandidateDocument, ConversationContext,
+    EmailAttachment, EmailMessage, EmailOutbox, InterviewSession, JobOpening, ScreeningResult, WorkflowEvent, utcnow,
+)
+from app.domain.states import AppState
+from app.logging_setup import emit_activity, get_logger, start_cross_process_tailer
+from app.orchestrator import Orchestrator
+from app.services.approvals import verify_action_token, verify_review_token
+from app.services.events_bus import publish_status, recent_events, subscribe_stream, unified_status
+from app.services.role_kb import (
+    EXPERIENCE_LEVELS, RoleKnowledgeEntry, ScoreWeightages, delete_role_kb, get_role_kb, list_role_kb, save_role_kb,
+)
+from app.services.workflow import record_event, transition
+
+log = get_logger("web")
+
+TEMPLATES_DIR = Path(__file__).resolve().parent / "web_templates"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+NA = "Not Available"
+SCREENING_STATUSES = (
+    "Accepted – Perfect Match",
+    "Accepted – Partial Match",
+    "Rejected – No Match",
+    "Manual Review Required",
+)
+
+
+def _extract_standardized_fields(
+    a: Application,
+    cand: Candidate | None,
+    job: JobOpening | None,
+    src_email: EmailMessage | None,
+    docs: list[CandidateDocument],
+    sr: ScreeningResult | None,
+    *,
+    interview_completed: bool = False,
+) -> dict[str, Any]:
+    snap = a.profile_snapshot or {}
+    prof = snap.get("profile") or (cand.profile if cand else {}) or {}
+    role_scr = (sr.report or {}).get("role_screening") if sr else None
+
+    cand_name = (cand.full_name if cand and cand.full_name else prof.get("candidate_name")) or NA
+    cand_email = (cand.email if cand else a.reply_to_addr) or NA
+    phone = (cand.phone if cand and cand.phone else prof.get("phone")) or NA
+    location = prof.get("location") or NA
+
+    if job is not None:
+        job_role = job.title
+    elif a.review_reason and "Role Not Identified" in a.review_reason:
+        job_role = "Role Not Identified"
+    else:
+        job_role = "Role Not Identified"
+
+    yrs = role_scr.get("total_experience_years") if role_scr else prof.get("total_experience_years")
+    total_exp = f"{yrs:g} yrs" if yrs is not None else NA
+
+    skills = prof.get("technical_skills") or []
+    hist = prof.get("employment_history") or []
+    current_company = NA
+    prev_exp: list[str] = []
+    for i, item in enumerate(hist):
+        if not isinstance(item, dict):
+            continue
+        comp = item.get("company") or ""
+        title = item.get("title") or ""
+        dates = " – ".join(x for x in (item.get("start"), item.get("end")) if x)
+        if i == 0 and comp:
+            current_company = comp
+        label = " | ".join(x for x in (title, comp, dates) if x)
+        if label:
+            prev_exp.append(label)
+
+    edu_items = prof.get("education") or []
+    education = [
+        ", ".join(x for x in (e.get("degree"), e.get("institution"), e.get("year")) if x)
+        for e in edu_items
+        if isinstance(e, dict)
+    ]
+    education = [e for e in education if e]
+    certifications = [c for c in (prof.get("certifications") or []) if isinstance(c, str) and c.strip()]
+
+    primary_doc = next((d for d in docs if d.is_primary_resume), docs[0] if docs else None)
+    received_at = src_email.received_at if src_email else a.created_at
+    screening_status = (
+        role_scr.get("screening_status") or role_scr.get("screening_recommendation")
+        if role_scr
+        else "Manual Review Required"
+    )
+    if a.state in {AppState.JOB_MATCH_REVIEW.value, AppState.IDENTITY_REVIEW.value}:
+        screening_status = "Manual Review Required"
+
+    approval_status = unified_status(a.state, role_scr)
+    if approval_status == "Interview Scheduled" and interview_completed:
+        approval_status = "Interview Completed"
+    onb_wf_status = ((a.profile_snapshot or {}).get("onboarding_workflow") or {}).get("status")
+    if onb_wf_status:
+        approval_status = onb_wf_status
+
+    return {
+        "id": a.id,
+        "state": a.state,
+        "approval_status": approval_status,
+        "source": a.source,
+        "candidate_name": cand_name,
+        "email": cand_email,
+        "phone": phone,
+        "location": location,
+        "job_role": job_role,
+        "job_id": a.job_id or "",
+        "experience_level": (role_scr.get("candidate_experience_level") if role_scr else None) or NA,
+        "total_experience": total_exp,
+        "technical_skills": skills,
+        "current_company": current_company,
+        "previous_experience": prev_exp,
+        "education": education,
+        "certifications": certifications,
+        "primary_doc": primary_doc,
+        "doc_count": len(docs),
+        "received_at": received_at,
+        "matching_score": role_scr.get("resume_matching_score") if role_scr else (sr.weighted_score if sr else None),
+        "matching_skills": role_scr.get("matching_skills", []) if role_scr else [],
+        "related_skills": role_scr.get("related_skills", []) if role_scr else [],
+        "missing_skills": role_scr.get("missing_skills", []) if role_scr else [],
+        "ai_summary": role_scr.get("ai_screening_summary") if role_scr else NA,
+        "recommendation": screening_status,
+        "screening_status": screening_status,
+        "screening_category": (role_scr.get("category") if role_scr else None) or screening_status,
+        "role_screening": role_scr,
+    }
+
+
+def _application_rows(ctx: AppContext) -> list[dict[str, Any]]:
+    with ctx.db.session() as s:
+        apps = s.scalars(select(Application).order_by(Application.created_at.desc())).all()
+        if not apps:
+            return []
+        cand_ids = {a.candidate_id for a in apps if a.candidate_id}
+        job_ids = {a.job_id for a in apps if a.job_id}
+        src_msg_ids = {a.source_message_id for a in apps if a.source_message_id}
+        app_ids = [a.id for a in apps]
+
+        cands = {c.id: c for c in s.scalars(select(Candidate).where(Candidate.id.in_(cand_ids))).all()} if cand_ids else {}
+        jobs = {j.id: j for j in s.scalars(select(JobOpening).where(JobOpening.id.in_(job_ids))).all()} if job_ids else {}
+        emails = {
+            e.provider_message_id: e
+            for e in s.scalars(select(EmailMessage).where(EmailMessage.provider_message_id.in_(src_msg_ids))).all()
+        } if src_msg_ids else {}
+
+        docs_by_app: dict[str, list[CandidateDocument]] = {}
+        for d in s.scalars(
+            select(CandidateDocument)
+            .where(CandidateDocument.application_id.in_(app_ids))
+            .order_by(CandidateDocument.created_at.desc())
+        ).all():
+            docs_by_app.setdefault(d.application_id, []).append(d)
+
+        sr_by_app: dict[str, ScreeningResult] = {}
+        for sr in s.scalars(
+            select(ScreeningResult).where(
+                ScreeningResult.application_id.in_(app_ids),
+                ScreeningResult.superseded.is_(False),
+            )
+        ).all():
+            sr_by_app[sr.application_id] = sr
+
+        completed_app_ids = set(
+            s.scalars(
+                select(InterviewSession.application_id).where(
+                    InterviewSession.application_id.in_(app_ids),
+                    (InterviewSession.meeting_status == "LIVE_ENDED")
+                    | InterviewSession.status.in_(("INTERVIEW_COMPLETED", "REPORT_READY")),
+                )
+            ).all()
+        )
+
+        return [
+            _extract_standardized_fields(
+                a,
+                cands.get(a.candidate_id) if a.candidate_id else None,
+                jobs.get(a.job_id) if a.job_id else None,
+                emails.get(a.source_message_id),
+                docs_by_app.get(a.id, []),
+                sr_by_app.get(a.id),
+                interview_completed=(a.id in completed_app_ids),
+            )
+            for a in apps
+        ]
+
+
+def _application_detail(ctx: AppContext, app_id: str) -> dict[str, Any] | None:
+    with ctx.db.session() as s:
+        a = s.get(Application, app_id)
+        if not a:
+            return None
+        cand = s.get(Candidate, a.candidate_id) if a.candidate_id else None
+        job = s.get(JobOpening, a.job_id) if a.job_id else None
+        src_email = s.scalar(
+            select(EmailMessage).where(EmailMessage.provider_message_id == a.source_message_id)
+        )
+        inbound_emails = s.scalars(
+            select(EmailMessage)
+            .where(EmailMessage.application_id == a.id, EmailMessage.direction == "IN")
+            .order_by(EmailMessage.received_at.desc())
+        ).all()
+        docs = s.scalars(
+            select(CandidateDocument)
+            .where(CandidateDocument.application_id == a.id)
+            .order_by(CandidateDocument.created_at.asc())
+        ).all()
+        sr = s.scalar(
+            select(ScreeningResult).where(
+                ScreeningResult.application_id == a.id,
+                ScreeningResult.superseded.is_(False),
+            )
+        )
+        events = s.scalars(
+            select(WorkflowEvent).where(WorkflowEvent.application_id == a.id).order_by(WorkflowEvent.id)
+        ).all()
+        approvals = s.scalars(
+            select(ApprovalRequest)
+            .where(ApprovalRequest.application_id == a.id)
+            .order_by(ApprovalRequest.created_at.desc())
+        ).all()
+        active_approval = next((ap for ap in approvals if ap.status == "PENDING"), None)
+        interview_completed = bool(
+            s.scalar(
+                select(InterviewSession.id)
+                .where(
+                    InterviewSession.application_id == a.id,
+                    (InterviewSession.meeting_status == "LIVE_ENDED")
+                    | InterviewSession.status.in_(("INTERVIEW_COMPLETED", "REPORT_READY")),
+                )
+                .limit(1)
+            )
+        )
+        std = _extract_standardized_fields(
+            a, cand, job, src_email, list(reversed(docs)), sr, interview_completed=interview_completed
+        )
+        scheduling = _scheduling_view(s, a.id)
+        phase3 = _phase3_view(s, a.id)
+        from app.agents.onboarding_workflow import onboarding_view
+        from app.db.models import EvaluationRun
+        latest_eval = s.scalar(
+            select(EvaluationRun)
+            .where(EvaluationRun.application_id == a.id)
+            .order_by(EvaluationRun.evaluation_version.desc())
+            .limit(1)
+        )
+        eval_summary = None
+        if latest_eval is not None:
+            out = latest_eval.output or {}
+            eval_summary = {
+                "id": latest_eval.id,
+                "status": latest_eval.status,
+                "recommendation": out.get("recommendation") or "REVIEW_REQUIRED",
+                "weighted_score": out.get("weighted_score"),
+                "overall_summary": out.get("overall_summary") or "",
+            }
+        onboarding = onboarding_view(s, ctx, a, interview_completed=interview_completed)
+        return {
+            "scheduling": scheduling,
+            "phase3": phase3,
+            "onboarding": onboarding,
+            "eval_summary": eval_summary,
+            "app": a,
+            "std": std,
+            "candidate": cand,
+            "job": job,
+            "src_email": src_email,
+            "inbound_emails": inbound_emails,
+            "docs": docs,
+            "screening": sr,
+            "report": sr.report if sr else None,
+            "events": events,
+            "approvals": approvals,
+            "active_approval": active_approval,
+        }
+
+
+def _phase3_view(s, app_id: str) -> dict[str, Any] | None:
+    from app.db.models import CandidateQuestionSetSelection, Interview, InterviewReport, InterviewSession
+    from app.interview.common_bank import common_bank_summary
+    from app.interview.question_bank import ensure_both_sets_for_role
+    app = s.get(Application, app_id)
+    if app is None:
+        return None
+    scheduled_ivs = list(
+        s.scalars(
+            select(Interview)
+            .where(Interview.application_id == app_id, Interview.status.in_(["SCHEDULED", "RESCHEDULED"]))
+            .order_by(Interview.created_at.desc())
+        ).all()
+    )
+    sessions = list(
+        s.scalars(
+            select(InterviewSession)
+            .where(InterviewSession.application_id == app_id)
+            .order_by(InterviewSession.created_at.desc())
+        ).all()
+    )
+    available_sets = ensure_both_sets_for_role(s, job_id=app.job_id) if app.job_id else {}
+    common_bank = common_bank_summary(s, job_id=app.job_id) if app.job_id else None
+    cur_sel = s.scalar(
+        select(CandidateQuestionSetSelection).where(
+            CandidateQuestionSetSelection.application_id == app_id,
+            CandidateQuestionSetSelection.is_active == True,  # noqa: E712
+        )
+    )
+    role_cfg = get_role_kb(s, app.job_id) if app.job_id else None
+    started = any(sess.status not in {"INTERVIEW_READY", "INVITATION_SENT"} for sess in sessions)
+    sess_views = []
+    for sess in sessions:
+        rep = s.scalar(select(InterviewReport).where(InterviewReport.interview_session_id == sess.id))
+        sess_views.append({
+            "id": sess.id,
+            "status": sess.status,
+            "selected_set": sess.selected_set,
+            "question_bank_version": sess.question_bank_version,
+            "room_name": sess.jitsi_room_name,
+            "meeting_status": getattr(sess, "meeting_status", None) or "SCHEDULED",
+            "live_report": ((rep.evaluation or {}).get("live_interview") if rep else None),
+            "report": {
+                "id": rep.id,
+                "summary": rep.summary,
+                "evaluation": rep.evaluation,
+                "recruiter_review": rep.recruiter_review,
+            } if rep else None,
+        })
+    return {
+        "can_launch": bool(scheduled_ivs),
+        "has_confirmed_interview": bool(scheduled_ivs),
+        "latest_interview_id": scheduled_ivs[0].id if scheduled_ivs else None,
+        "common_bank": common_bank,
+        "available_sets": available_sets,
+        "current_selection": {
+            "selected_set": cur_sel.selected_set,
+            "version": cur_sel.question_bank_version,
+            "status": cur_sel.status,
+            "selected_by": cur_sel.selected_by,
+            "selected_at": cur_sel.selected_at,
+            "override_reason": cur_sel.override_reason,
+        } if cur_sel else None,
+        "interview_started": started,
+        "required_skills": role_cfg.mandatory_skills if role_cfg else [],
+        "sessions": sess_views,
+    }
+
+
+def _scheduling_view(s, app_id: str) -> dict[str, Any] | None:
+    """Phase 2 panel data: attempts, offers (in the offer's timezone), interviews and lifecycle events."""
+    from app.scheduling.core import get_application_scheduling_context, round_tz
+    from app.scheduling.timeutil import fmt_range, resolve_tz
+    from app.services.events_bus import unified_status
+    sc = get_application_scheduling_context(s, app_id)
+    if not sc or not sc.get("rounds"):
+        return None
+    rounds = {r.id: r for r in sc["rounds"]}
+    slots = {x.id: x for x in sc["slots"]}
+    reqs = [{"id": r.id, "attempt": r.attempt_number, "kind": r.kind, "status": r.status,
+             "label": unified_status(r.status), "admin": r.assigned_admin,
+             "round": rounds[r.interview_round_id].name,
+             "preference": (r.candidate_preference or {}).get("summary", ""),
+             "created": r.created_at} for r in sc["requests"]]
+    offers = []
+    for o in sc["offers"]:
+        rnd = next((rounds[r.interview_round_id] for r in sc["requests"] if r.id == o.scheduling_request_id), None)
+        tz = resolve_tz(o.display_timezone) or (round_tz(rnd) if rnd else None)
+        offers.append({"id": o.id, "status": o.status, "expires": o.expires_at,
+                       "options": [{"n": x["n"], "when": fmt_range(slots[x["slot_id"]].start_utc,
+                                                                    slots[x["slot_id"]].end_utc, tz),
+                                    "selected": x["slot_id"] == o.selected_slot_id}
+                                   for x in o.options if x["slot_id"] in slots]})
+    sessions = list(s.scalars(select(InterviewSession).where(InterviewSession.application_id == app_id)).all())
+    completed_interview_ids = {
+        sess.interview_id
+        for sess in sessions
+        if sess.meeting_status == "LIVE_ENDED" or sess.status in {"INTERVIEW_COMPLETED", "REPORT_READY"}
+    }
+    completed_round_ids = {
+        sess.interview_round_id
+        for sess in sessions
+        if sess.meeting_status == "LIVE_ENDED" or sess.status in {"INTERVIEW_COMPLETED", "REPORT_READY"}
+    }
+    interviews = [{"id": iv.id, "status": "COMPLETED" if iv.id in completed_interview_ids else iv.status,
+                   "round": rounds[iv.interview_round_id].name,
+                   "when": fmt_range(iv.start_utc, iv.end_utc, round_tz(rounds[iv.interview_round_id])),
+                   "meet_url": iv.meet_url, "event_id": iv.calendar_event_id} for iv in sc["interviews"]]
+    events = [{"at": e.occurred_at, "type": e.event_type, "from": e.from_status, "to": e.to_status, "actor": e.actor}
+              for e in sc["events"]][-40:]
+    latest_pref = None
+    for r in reversed(sc["requests"]):
+        if r.candidate_preference:
+            latest_pref = _format_candidate_pref(r.candidate_preference, rounds[r.interview_round_id].timezone, r.id)
+            break
+    return {"rounds": [{"name": r.name,
+                        "status": "COMPLETED" if (r.id in completed_round_ids and r.status == "SCHEDULED") else r.status,
+                        "interviewers": r.interviewers, "coordinator": r.coordinator,
+                        "duration": r.duration_minutes, "type": r.interview_type, "tz": r.timezone}
+                       for r in sc["rounds"]],
+            "requests": reqs, "offers": offers, "interviews": interviews, "events": events, "latest_pref": latest_pref}
+
+
+def _format_candidate_pref(pref: dict | None, fallback_tz: str = "Asia/Kolkata", request_id: str = "") -> dict | None:
+    if not pref:
+        return None
+    from datetime import datetime as _dt
+    raw = str(pref.get("raw") or pref.get("summary") or "").strip()
+    tz_name = str(pref.get("tz") or fallback_tz or "Asia/Kolkata").strip()
+    d_val = str(pref.get("date") or "").strip()
+    t_val = str(pref.get("time") or "").strip()
+    if not (d_val and t_val):
+        m = re.search(r"(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})", raw)
+        if m:
+            d_val, t_val = m.group(1), m.group(2)
+    d_disp, t_disp = d_val, t_val
+    if d_val:
+        try:
+            d_disp = _dt.strptime(d_val, "%Y-%m-%d").strftime("%d %B %Y").lstrip("0")
+        except ValueError:
+            pass
+    if t_val:
+        try:
+            t_disp = _dt.strptime(t_val, "%H:%M").strftime("%I:%M %p").lstrip("0")
+        except ValueError:
+            pass
+    return {
+        "request_id": request_id,
+        "date": d_val,
+        "time": t_val,
+        "date_display": d_disp,
+        "time_display": t_disp,
+        "tz": tz_name,
+        "raw": raw,
+        "summary": str(pref.get("summary") or raw),
+    }
+
+
+def _sign_role_cookie(secret: str, role: str, subject: str) -> str:
+    import hashlib
+    import hmac
+    payload = f"{role}:{subject}"
+    sig = hmac.new(secret.encode(), ("cookie:" + payload).encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{payload}:{sig}"
+
+
+def _verify_role_cookie(secret: str, value: str, expected_role: str) -> str | None:
+    import hashlib
+    import hmac
+    parts = (value or "").split(":")
+    if len(parts) != 3 or parts[0] != expected_role:
+        return None
+    payload, sig = f"{parts[0]}:{parts[1]}", parts[2]
+    expected = hmac.new(secret.encode(), ("cookie:" + payload).encode(), hashlib.sha256).hexdigest()[:32]
+    return parts[1] if hmac.compare_digest(expected, sig) else None
+
+
+def _dashboard_stats(rows: list[dict[str, Any]]) -> dict[str, int]:
+    return {
+        "total": len(rows),
+        "perfect": sum(1 for r in rows if r["screening_status"] == "Accepted – Perfect Match"),
+        "partial": sum(1 for r in rows if r["screening_status"] == "Accepted – Partial Match"),
+        "rejected": sum(1 for r in rows if r["screening_status"] == "Rejected – No Match"),
+        "manual_review": sum(1 for r in rows if r["screening_status"] == "Manual Review Required"),
+    }
+
+
+def create_app(
+    ctx: AppContext,
+    orch: Orchestrator,
+    *,
+    enable_background_sync: bool = True,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        stop_event = threading.Event()
+        sync_thread: threading.Thread | None = None
+        if enable_background_sync:
+            interval = max(1.0, min(2.0, float(ctx.settings.gmail_poll_interval_seconds)))
+            start_cross_process_tailer(ctx.settings.log_file, stop_event)
+
+            def _sync_loop() -> None:
+                log.info("Background email sync started (every %.0fs)", interval)
+                while not stop_event.is_set():
+                    did_work = False
+                    try:
+                        stats = orch.cycle()
+                        did_work = any(stats.values())
+                    except Exception as exc:
+                        log.warning("Background sync cycle error: %s", exc)
+                    if not did_work:
+                        stop_event.wait(interval)
+
+            sync_thread = threading.Thread(target=_sync_loop, name="vtab-email-sync", daemon=True)
+            sync_thread.start()
+        try:
+            yield
+        finally:
+            stop_event.set()
+            if sync_thread is not None:
+                sync_thread.join(timeout=2.0)
+
+    app = FastAPI(
+        title=f"{ctx.settings.company_name} – Email Recruitment Portal",
+        docs_url="/api/docs",
+        lifespan=lifespan,
+    )
+
+    @app.middleware("http")
+    async def log_requests(request: Request, call_next):
+        import time
+        path = request.url.path
+        if path in ("/events/stream", "/api/live-events", "/health"):
+            return await call_next(request)
+        t0 = time.monotonic()
+        try:
+            response = await call_next(request)
+            dur = int((time.monotonic() - t0) * 1000)
+            if request.method != "GET" or response.status_code >= 400:
+                emit_activity(
+                    "WEB",
+                    f"{request.method} {path} -> {response.status_code}",
+                    "FAILED" if response.status_code >= 400 else "SUCCESS",
+                    level="WARNING" if response.status_code >= 400 else "INFO",
+                    duration_ms=dur,
+                )
+            return response
+        except Exception as exc:
+            dur = int((time.monotonic() - t0) * 1000)
+            emit_activity("WEB", f"{request.method} {path} error: {type(exc).__name__}", "FAILED",
+                          level="ERROR", duration_ms=dur)
+            raise
+
+    @app.middleware("http")
+    async def rbac_guard(request: Request, call_next):
+        from fastapi.responses import JSONResponse
+        from app.config import Mode
+        path = request.url.path
+        protected = (
+            path == "/dashboard"
+            or path.startswith("/dashboard/")
+            or path.startswith("/admin")
+            or path == "/activity-logs"
+            or path.startswith("/recovery/")
+            or (path.startswith("/api/") and (not path.startswith("/api/interviews/") or path.endswith("/report")))
+            or path.startswith("/documents/")
+            or path in ("/emails/poll", "/events/stream")
+        )
+        if not protected:
+            return await call_next(request)
+
+        rec_cookie = _verify_role_cookie(ctx.settings.approval_secret,
+                                         request.cookies.get("vtab_recruiter_session", ""), "recruiter")
+        rtok = request.cookies.get("vtab_reviewer_token", "")
+        rev_ok = False
+        if rtok:
+            rinfo = verify_review_token(ctx.settings.approval_secret, rtok)
+            if rinfo and rinfo.reviewer in ctx.settings.approver_allowlist:
+                rev_ok = True
+        is_recruiter = bool(rec_cookie or rev_ok)
+
+        cand_cookie = _verify_role_cookie(ctx.settings.approval_secret,
+                                          request.cookies.get("vtab_candidate_session", ""), "candidate")
+        q_tok = request.query_params.get("token", "")
+        is_candidate_token = q_tok.startswith("OFR-") or q_tok.startswith("INT-") or q_tok.startswith("PRC-")
+
+        if not is_recruiter and (cand_cookie or is_candidate_token):
+            if path.startswith("/api/"):
+                return JSONResponse({"detail": "Unauthorized Access"}, status_code=403)
+            return HTMLResponse(
+                _candidate_status_page(
+                    ok=False,
+                    title="Unauthorized Access",
+                    message="You do not have permission to access the Recruiter Dashboard.",
+                ),
+                status_code=403,
+            )
+
+        return await call_next(request)
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "mode": ctx.settings.mode.value}
+
+    @app.get("/events/stream")
+    def events_stream() -> StreamingResponse:
+        return StreamingResponse(subscribe_stream(), media_type="text/event-stream")
+
+    @app.get("/api/live-events")
+    def api_live_events() -> JSONResponse:
+        return JSONResponse({"events": recent_events()})
+
+    @app.get("/")
+    def root() -> RedirectResponse:
+        return RedirectResponse(url="/dashboard", status_code=302)
+
+    @app.post("/emails/poll")
+    def poll_emails_now() -> RedirectResponse:
+        orch.run_until_idle()
+        return RedirectResponse(url="/dashboard", status_code=303)
+
+    @app.get("/dashboard", response_class=HTMLResponse)
+    def dashboard(request: Request, status: str = "", msg: str = "", err: str = ""):
+        all_rows = _application_rows(ctx)
+        rows = [r for r in all_rows if r["screening_status"] == status] if status else all_rows
+        return templates.TemplateResponse(
+            request,
+            "dashboard.html",
+            {
+                "company_name": ctx.settings.company_name,
+                "mode": ctx.settings.mode.value.upper(),
+                "mailbox": ctx.settings.mailbox,
+                "applications": rows,
+                "stats": _dashboard_stats(all_rows),
+                "active_status": status,
+                "screening_statuses": SCREENING_STATUSES,
+                "detail": None,
+                "approver_allowlist": ctx.settings.approver_allowlist,
+                "flash_msg": msg,
+                "flash_err": err,
+            },
+        )
+
+    @app.get("/dashboard/{app_id}", response_class=HTMLResponse)
+    def dashboard_detail(request: Request, app_id: str, status: str = "", msg: str = "", err: str = ""):
+        all_rows = _application_rows(ctx)
+        rows = [r for r in all_rows if r["screening_status"] == status] if status else all_rows
+        detail = _application_detail(ctx, app_id)
+        reviewer = ""
+        rtok = request.cookies.get("vtab_reviewer_token", "")
+        if rtok:
+            rinfo = verify_review_token(ctx.settings.approval_secret, rtok)
+            if rinfo and rinfo.application_id == app_id and rinfo.reviewer in ctx.settings.approver_allowlist:
+                reviewer = rinfo.reviewer
+        if not reviewer and detail and detail["active_approval"]:
+            reviewer = detail["active_approval"].reviewers[0] if detail["active_approval"].reviewers else ""
+        return templates.TemplateResponse(
+            request,
+            "dashboard.html",
+            {
+                "company_name": ctx.settings.company_name,
+                "mode": ctx.settings.mode.value.upper(),
+                "mailbox": ctx.settings.mailbox,
+                "applications": rows,
+                "stats": _dashboard_stats(all_rows),
+                "active_status": status,
+                "screening_statuses": SCREENING_STATUSES,
+                "detail": detail,
+                "approver_allowlist": ctx.settings.approver_allowlist,
+                "verified_reviewer": reviewer,
+                "flash_msg": msg,
+                "flash_err": err,
+            },
+            status_code=200 if detail else 404,
+        )
+
+    @app.get("/approvals/review", response_class=HTMLResponse)
+    def review_from_email(token: str = ""):
+        info = verify_review_token(ctx.settings.approval_secret, token)
+        if info is None:
+            return HTMLResponse(
+                _approval_html_page(
+                    ok=False,
+                    title="Invalid Screening Link",
+                    message="The screening review link signature is invalid or malformed.",
+                    app_id="",
+                ),
+                status_code=403,
+            )
+        with ctx.db.session() as s:
+            apr = s.get(ApprovalRequest, info.approval_id)
+            app_obj = s.get(Application, info.application_id)
+            if apr is None or app_obj is None or apr.application_id != app_obj.id:
+                return HTMLResponse(
+                    _approval_html_page(
+                        ok=False,
+                        title="Application Not Found",
+                        message="No matching candidate screening record was found.",
+                        app_id=info.application_id,
+                    ),
+                    status_code=404,
+                )
+            if info.reviewer not in apr.reviewers or info.reviewer not in ctx.settings.approver_allowlist:
+                return HTMLResponse(
+                    _approval_html_page(
+                        ok=False,
+                        title="Unauthorized Reviewer",
+                        message="You are not an authorized reviewer for this job opening.",
+                        app_id=app_obj.id,
+                    ),
+                    status_code=403,
+                )
+            if utcnow() > apr.expires_at:
+                return HTMLResponse(
+                    _approval_html_page(
+                        ok=False,
+                        title="Review Link Expired",
+                        message=f"This review link expired at {apr.expires_at:%Y-%m-%d %H:%M} UTC.",
+                        app_id=app_obj.id,
+                    ),
+                    status_code=410,
+                )
+        resp = RedirectResponse(url=f"/dashboard/{info.application_id}", status_code=303)
+        resp.set_cookie("vtab_reviewer_token", token, httponly=True, samesite="lax", max_age=3600 * 24)
+        return resp
+
+    @app.post("/dashboard/{app_id}/decide")
+    def decide_in_app(
+        request: Request,
+        app_id: str,
+        decision: str = Form(...),
+        reviewer: str = Form(""),
+        note: str = Form(""),
+    ) -> RedirectResponse:
+        from urllib.parse import quote_plus
+        dec = decision.strip().upper()
+        if dec not in {"SHORTLIST", "REJECT"}:
+            return RedirectResponse(url=f"/dashboard/{app_id}?err={quote_plus('Invalid decision.')}", status_code=303)
+
+        rtok = request.cookies.get("vtab_reviewer_token", "")
+        rinfo = verify_review_token(ctx.settings.approval_secret, rtok) if rtok else None
+        actor = (rinfo.reviewer if rinfo and rinfo.application_id == app_id else reviewer).strip().lower()
+        if not actor or actor not in ctx.settings.approver_allowlist:
+            return RedirectResponse(
+                url=f"/dashboard/{app_id}?err={quote_plus('Unauthorized reviewer: not in APPROVER_ALLOWLIST.')}",
+                status_code=303,
+            )
+
+        with ctx.db.session() as s:
+            app_obj = s.get(Application, app_id)
+            if not app_obj:
+                raise HTTPException(status_code=404, detail="Application not found")
+            apr = s.scalar(
+                select(ApprovalRequest)
+                .where(ApprovalRequest.application_id == app_id, ApprovalRequest.status == "PENDING")
+                .order_by(ApprovalRequest.created_at.desc())
+            )
+            manual_review_states = {
+                AppState.JOB_MATCH_REVIEW.value,
+                AppState.IDENTITY_REVIEW.value,
+                AppState.SCREENING_REVIEW.value,
+            }
+            if app_obj.state == AppState.APPROVAL_PENDING.value:
+                if apr is None:
+                    return RedirectResponse(
+                        url=f"/dashboard/{app_id}?err={quote_plus('No pending approval request found.')}",
+                        status_code=303,
+                    )
+                if actor not in apr.reviewers:
+                    return RedirectResponse(
+                        url=f"/dashboard/{app_id}?err={quote_plus('You are not an authorized reviewer for this job.')}",
+                        status_code=303,
+                    )
+                if utcnow() > apr.expires_at:
+                    return RedirectResponse(
+                        url=f"/dashboard/{app_id}?err={quote_plus('Approval request has expired.')}",
+                        status_code=303,
+                    )
+                claimed = s.execute(
+                    update(ApprovalRequest)
+                    .where(ApprovalRequest.id == apr.id, ApprovalRequest.status == "PENDING")
+                    .values(
+                        status="DECIDED",
+                        decision=dec,
+                        decided_by=actor,
+                        decided_at=utcnow(),
+                        decision_source_message_id="dashboard_action",
+                        decision_note=note.strip()[:2000] or None,
+                    )
+                ).rowcount
+                if claimed != 1:
+                    return RedirectResponse(
+                        url=f"/dashboard/{app_id}?err={quote_plus('Approval was already decided concurrently.')}",
+                        status_code=303,
+                    )
+            elif dec == "REJECT" and app_obj.state in manual_review_states:
+                pass
+            else:
+                return RedirectResponse(
+                    url=f"/dashboard/{app_id}?err={quote_plus('This application has already been decided or is not awaiting approval.')}",
+                    status_code=303,
+                )
+
+            cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+            job = s.get(JobOpening, app_obj.job_id) if app_obj.job_id else None
+            cand_name = safe_name(cand.full_name if cand else None)
+            job_title = job.title if job else (app_obj.job_hint or "Applied Position")
+            evidence = {
+                "approval_request_id": apr.id if apr else None,
+                "approver": actor,
+                "policy_version": apr.policy_version if apr else "policy-v1",
+                "rubric_version": apr.rubric_version if apr else "v1",
+                "screening_result_id": apr.screening_result_id if apr else None,
+                "channel": "DASHBOARD",
+                "note": note.strip()[:500] if note.strip() else "",
+                "decided_at": str(utcnow()),
+            }
+            base = {"candidate_name": cand_name, "application_ref": app_obj.id, "job_title": job_title}
+            if dec == "SHORTLIST":
+                transition(
+                    s,
+                    app_obj,
+                    AppState.SHORTLIST_APPROVED,
+                    reason="approved inside recruitment dashboard",
+                    actor=actor,
+                    event_type="SHORTLIST_APPROVED",
+                    source="DASHBOARD",
+                    payload=evidence,
+                )
+                enqueue_email(
+                    s,
+                    ctx,
+                    template_key="shortlist",
+                    to_addr=app_obj.reply_to_addr,
+                    variables=base,
+                    idempotency_key=f"outcome:{app_obj.id}",
+                    category="CANDIDATE_OUTCOME",
+                    application=app_obj,
+                    on_sent_action="MARK_SHORTLIST_SENT",
+                )
+                msg = f"Candidate {cand_name} has been Approved and shortlisted."
+            else:
+                transition(
+                    s,
+                    app_obj,
+                    AppState.REJECTION_APPROVED,
+                    reason="rejected inside recruitment dashboard",
+                    actor=actor,
+                    event_type="REJECTION_APPROVED",
+                    source="DASHBOARD",
+                    payload=evidence,
+                )
+                enqueue_email(
+                    s,
+                    ctx,
+                    template_key="not_proceeding",
+                    to_addr=app_obj.reply_to_addr,
+                    variables=base,
+                    idempotency_key=f"outcome:{app_obj.id}",
+                    category="CANDIDATE_OUTCOME",
+                    application=app_obj,
+                    on_sent_action="MARK_REJECTION_SENT",
+                )
+                msg = f"Candidate {cand_name} has been Rejected."
+
+        dispatch_outbox(ctx)
+        if dec == "SHORTLIST":
+            emit_activity("APPROVAL", f"Candidate Approved by {actor}", "SUCCESS",
+                          level="SUCCESS", app_id=app_id, candidate=cand_name)
+        else:
+            emit_activity("APPROVAL", f"Candidate Rejected by {actor}", "WARNING",
+                          level="WARNING", app_id=app_id, candidate=cand_name)
+        publish_status(
+            stage="Candidate Approved" if dec == "SHORTLIST" else "Candidate Rejected",
+            message=msg,
+            level="SUCCESS" if dec == "SHORTLIST" else "WARNING",
+            application_id=app_id,
+            candidate_name=cand_name,
+            status="Approved – Next Stage" if dec == "SHORTLIST" else "Rejected",
+        )
+        return RedirectResponse(url=f"/dashboard/{app_id}?msg={quote_plus(msg)}", status_code=303)
+
+    @app.post("/dashboard/{app_id}/delete")
+    def delete_candidate_record(
+        request: Request,
+        app_id: str,
+        reviewer: str = Form(""),
+    ) -> RedirectResponse:
+        from urllib.parse import quote_plus
+        rtok = request.cookies.get("vtab_reviewer_token", "")
+        rinfo = verify_review_token(ctx.settings.approval_secret, rtok) if rtok else None
+        actor = (rinfo.reviewer if rinfo else reviewer).strip().lower()
+        if not actor and ctx.settings.approver_allowlist:
+            # Allow authorized operator in local/admin session only if explicitly selected or single allowlisted admin
+            actor = reviewer.strip().lower()
+        if not actor or actor not in ctx.settings.approver_allowlist:
+            return RedirectResponse(
+                url=f"/dashboard?err={quote_plus('Unauthorized: only allowlisted users may delete candidate records.')}",
+                status_code=303,
+            )
+
+        with ctx.db.session() as s:
+            app_obj = s.get(Application, app_id)
+            if not app_obj:
+                return RedirectResponse(
+                    url=f"/dashboard?err={quote_plus('Candidate application not found.')}",
+                    status_code=303,
+                )
+            cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+            cand_name = (cand.full_name if cand and cand.full_name else None) or app_obj.reply_to_addr or app_id
+            cand_email = (cand.email if cand else app_obj.reply_to_addr) or ""
+
+            # Safely delete stored resume files not shared with other applications
+            docs = s.scalars(select(CandidateDocument).where(CandidateDocument.application_id == app_id)).all()
+            for d in docs:
+                if d.storage_path:
+                    shared = s.scalar(
+                        select(CandidateDocument.id).where(
+                            CandidateDocument.sha256 == d.sha256,
+                            CandidateDocument.application_id != app_id,
+                            CandidateDocument.storage_path != "",
+                        )
+                    )
+                    if not shared:
+                        ctx.storage.delete(d.storage_path)
+                s.delete(d)
+
+            for sr in s.scalars(select(ScreeningResult).where(ScreeningResult.application_id == app_id)).all():
+                s.delete(sr)
+            for ap in s.scalars(select(ApprovalRequest).where(ApprovalRequest.application_id == app_id)).all():
+                s.delete(ap)
+            for cc in s.scalars(select(ConversationContext).where(ConversationContext.application_id == app_id)).all():
+                s.delete(cc)
+            for ob in s.scalars(select(EmailOutbox).where(EmailOutbox.application_id == app_id)).all():
+                s.delete(ob)
+            for t in s.scalars(select(AgentTask).where(AgentTask.application_id == app_id)).all():
+                s.delete(t)
+            # Phase 2: cancel future calendar bookings and remove scheduling rows (scheduling_events kept as audit)
+            from app.scheduling.agent import purge_application_scheduling
+            purge_application_scheduling(ctx, s, app_id)
+
+            ems = s.scalars(select(EmailMessage).where(EmailMessage.application_id == app_id)).all()
+            for em in ems:
+                for att in s.scalars(select(EmailAttachment).where(EmailAttachment.email_message_id == em.id)).all():
+                    s.delete(att)
+                s.delete(em)
+
+            cand_id = app_obj.candidate_id
+            s.delete(app_obj)
+            s.flush()
+
+            if cand_id:
+                other_apps = s.scalar(select(Application.id).where(Application.candidate_id == cand_id))
+                if not other_apps:
+                    cand_row = s.get(Candidate, cand_id)
+                    if cand_row:
+                        s.delete(cand_row)
+
+            # Historical WorkflowEvents are preserved; append deletion audit event
+            record_event(
+                s,
+                "CANDIDATE_RECORD_DELETED",
+                application_id=app_id,
+                source="DASHBOARD",
+                actor=actor,
+                payload={"candidate_name": cand_name, "candidate_email": cand_email, "application_id": app_id},
+            )
+            emit_activity("DASHBOARD", "Candidate Record Deleted", "WARNING",
+                          level="WARNING", app_id=app_id, candidate=cand_name)
+
+        return RedirectResponse(
+            url=f"/dashboard?msg={quote_plus(f'Deleted candidate record {cand_name} ({app_id}). Activity logs preserved.')}",
+            status_code=303,
+        )
+
+    @app.post("/dashboard/{app_id}/override")
+    def override_screening_status(
+        app_id: str,
+        new_status: str = Form(...),
+        note: str = Form(""),
+    ) -> RedirectResponse:
+        if new_status not in SCREENING_STATUSES:
+            raise HTTPException(status_code=422, detail="Invalid screening status")
+        with ctx.db.session() as s:
+            app_obj = s.get(Application, app_id)
+            if not app_obj:
+                raise HTTPException(status_code=404, detail="Application not found")
+            sr = s.scalar(
+                select(ScreeningResult).where(
+                    ScreeningResult.application_id == app_id,
+                    ScreeningResult.superseded.is_(False),
+                )
+            )
+            if sr:
+                rep = dict(sr.report or {})
+                rs = dict(rep.get("role_screening") or {})
+                rs["screening_status"] = new_status
+                rs["screening_recommendation"] = new_status
+                if note.strip():
+                    rs["recruiter_override_note"] = note.strip()[:500]
+                rep["role_screening"] = rs
+                sr.report = rep
+            record_event(
+                s,
+                "RECRUITER_SCREENING_OVERRIDE",
+                application=app_obj,
+                actor="recruiter_dashboard",
+                payload={"new_status": new_status, "note": note.strip()[:500]},
+            )
+        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+
+    @app.get("/documents/{doc_id}/download")
+    def download_resume(doc_id: str) -> Response:
+        return _serve_document(ctx, doc_id, inline=False)
+
+    @app.get("/documents/{doc_id}/view")
+    def view_resume(doc_id: str) -> Response:
+        return _serve_document(ctx, doc_id, inline=True)
+
+    @app.get("/approvals/decide", response_class=HTMLResponse)
+    def decide_approval_link(token: str = ""):
+        info = verify_action_token(ctx.settings.approval_secret, token)
+        if info is None:
+            return HTMLResponse(
+                _approval_html_page(
+                    ok=False,
+                    title="Invalid Approval Link",
+                    message="The approval link signature is invalid or malformed.",
+                    app_id="",
+                ),
+                status_code=403,
+            )
+
+        with ctx.db.session() as s:
+            apr = s.get(ApprovalRequest, info.approval_id)
+            app_obj = s.get(Application, info.application_id)
+            if apr is None or app_obj is None or apr.application_id != app_obj.id:
+                return HTMLResponse(
+                    _approval_html_page(
+                        ok=False,
+                        title="Approval Not Found",
+                        message="No matching approval request or application was found.",
+                        app_id=info.application_id,
+                    ),
+                    status_code=404,
+                )
+            if info.reviewer not in apr.reviewers or info.reviewer not in ctx.settings.approver_allowlist:
+                return HTMLResponse(
+                    _approval_html_page(
+                        ok=False,
+                        title="Unauthorized Reviewer",
+                        message="You are not an authorized reviewer for this job opening.",
+                        app_id=app_obj.id,
+                    ),
+                    status_code=403,
+                )
+            if apr.status != "PENDING":
+                return HTMLResponse(
+                    _approval_html_page(
+                        ok=False,
+                        title="Already Decided",
+                        message=(
+                            f"This approval request is already {apr.status}"
+                            f"{f' ({apr.decision} by {apr.decided_by})' if apr.decision else ''}."
+                        ),
+                        app_id=app_obj.id,
+                    ),
+                    status_code=409,
+                )
+            if utcnow() > apr.expires_at:
+                return HTMLResponse(
+                    _approval_html_page(
+                        ok=False,
+                        title="Approval Expired",
+                        message=f"This approval link expired at {apr.expires_at:%Y-%m-%d %H:%M} UTC.",
+                        app_id=app_obj.id,
+                    ),
+                    status_code=410,
+                )
+            if app_obj.state != AppState.APPROVAL_PENDING.value:
+                return HTMLResponse(
+                    _approval_html_page(
+                        ok=False,
+                        title="Invalid Application State",
+                        message=f"Application is currently in state {app_obj.state}, not awaiting approval.",
+                        app_id=app_obj.id,
+                    ),
+                    status_code=409,
+                )
+
+            claimed = s.execute(
+                update(ApprovalRequest)
+                .where(ApprovalRequest.id == apr.id, ApprovalRequest.status == "PENDING")
+                .values(
+                    status="DECIDED",
+                    decision=info.decision,
+                    decided_by=info.reviewer,
+                    decided_at=utcnow(),
+                    decision_source_message_id="email_button_link",
+                )
+            ).rowcount
+            if claimed != 1:
+                return HTMLResponse(
+                    _approval_html_page(
+                        ok=False,
+                        title="Already Decided",
+                        message="This approval request was decided concurrently.",
+                        app_id=app_obj.id,
+                    ),
+                    status_code=409,
+                )
+
+            cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+            job = s.get(JobOpening, app_obj.job_id) if app_obj.job_id else None
+            cand_name = safe_name(cand.full_name if cand else None)
+            job_title = job.title if job else "Role"
+            evidence = {
+                "approval_request_id": apr.id,
+                "approver": info.reviewer,
+                "policy_version": apr.policy_version,
+                "rubric_version": apr.rubric_version,
+                "screening_result_id": apr.screening_result_id,
+                "channel": "EMAIL_BUTTON",
+                "decided_at": str(utcnow()),
+            }
+            base = {"candidate_name": cand_name, "application_ref": app_obj.id, "job_title": job_title}
+            if info.decision == "SHORTLIST":
+                transition(
+                    s,
+                    app_obj,
+                    AppState.SHORTLIST_APPROVED,
+                    reason="approved via email action button",
+                    actor=info.reviewer,
+                    event_type="SHORTLIST_APPROVED",
+                    source="EMAIL_BUTTON",
+                    payload=evidence,
+                )
+                enqueue_email(
+                    s,
+                    ctx,
+                    template_key="shortlist",
+                    to_addr=app_obj.reply_to_addr,
+                    variables=base,
+                    idempotency_key=f"outcome:{app_obj.id}",
+                    category="CANDIDATE_OUTCOME",
+                    application=app_obj,
+                    on_sent_action="MARK_SHORTLIST_SENT",
+                )
+                action_label = "Approved (Shortlisted)"
+                msg = f"Candidate {cand_name} ({app_obj.id}) for {job_title} has been APPROVED and shortlisted."
+            else:
+                transition(
+                    s,
+                    app_obj,
+                    AppState.REJECTION_APPROVED,
+                    reason="rejected via email action button",
+                    actor=info.reviewer,
+                    event_type="REJECTION_APPROVED",
+                    source="EMAIL_BUTTON",
+                    payload=evidence,
+                )
+                enqueue_email(
+                    s,
+                    ctx,
+                    template_key="not_proceeding",
+                    to_addr=app_obj.reply_to_addr,
+                    variables=base,
+                    idempotency_key=f"outcome:{app_obj.id}",
+                    category="CANDIDATE_OUTCOME",
+                    application=app_obj,
+                    on_sent_action="MARK_REJECTION_SENT",
+                )
+                action_label = "Rejected"
+                msg = f"Candidate {cand_name} ({app_obj.id}) for {job_title} has been REJECTED."
+
+        dispatch_outbox(ctx)
+        return HTMLResponse(
+            _approval_html_page(
+                ok=True,
+                title=f"Decision Recorded: {action_label}",
+                message=msg,
+                app_id=info.application_id,
+            )
+        )
+
+    @app.get("/api/applications")
+    def api_applications() -> JSONResponse:
+        rows = _application_rows(ctx)
+        serializable = []
+        for r in rows:
+            item = dict(r)
+            item["received_at"] = item["received_at"].isoformat() if item["received_at"] else None
+            item["primary_doc"] = (
+                {"id": item["primary_doc"].id, "filename": item["primary_doc"].original_filename}
+                if item["primary_doc"]
+                else None
+            )
+            serializable.append(item)
+        return JSONResponse({"applications": serializable})
+
+    @app.get("/admin/kb", response_class=HTMLResponse)
+    def admin_kb_page(request: Request, edit: str = ""):
+        with ctx.db.session() as s:
+            roles = list_role_kb(s)
+            editing = get_role_kb(s, edit) if edit else None
+        return templates.TemplateResponse(
+            request,
+            "admin_kb.html",
+            {
+                "company_name": ctx.settings.company_name,
+                "roles": roles,
+                "editing": editing,
+                "experience_levels": EXPERIENCE_LEVELS,
+                "errors": [],
+                "success": None,
+            },
+        )
+
+    @app.post("/admin/kb", response_class=HTMLResponse)
+    def admin_kb_save(
+        request: Request,
+        job_id: str = Form(""),
+        title: str = Form(""),
+        aliases: str = Form(""),
+        department: str = Form(""),
+        location: str = Form(""),
+        status: str = Form("ACTIVE"),
+        public_description: str = Form(""),
+        experience_level: str = Form("Mid-Level"),
+        min_experience_years: float = Form(0.0),
+        max_experience_years: float = Form(5.0),
+        mandatory_skills: str = Form(""),
+        optional_skills: str = Form(""),
+        responsibilities: str = Form(""),
+        w_technical_skills: int = Form(40),
+        w_relevant_experience: int = Form(25),
+        w_project_experience: int = Form(20),
+        w_role_responsibilities: int = Form(10),
+        w_education_certification: int = Form(5),
+        verbal_question_count: int = Form(15),
+        coding_question_count: int = Form(5),
+        programming_languages: str = Form("python, java"),
+        sql_dialects: str = Form("postgresql, mysql, sqlserver"),
+    ):
+        split_csv = lambda raw: [x.strip() for x in raw.split(",") if x.strip()]  # noqa: E731
+        split_lines = lambda raw: [x.strip() for x in raw.splitlines() if x.strip()]  # noqa: E731
+        errors: list[str] = []
+        entry: RoleKnowledgeEntry | None = None
+        try:
+            weights = ScoreWeightages(
+                technical_skills=w_technical_skills,
+                relevant_experience=w_relevant_experience,
+                project_experience=w_project_experience,
+                role_responsibilities=w_role_responsibilities,
+                education_certification=w_education_certification,
+            )
+            clean_id = job_id.strip().upper().replace(" ", "-")
+            if not clean_id.startswith("JOB-"):
+                clean_id = f"JOB-{clean_id}"
+            entry = RoleKnowledgeEntry(
+                job_id=clean_id,
+                title=title.strip(),
+                aliases=split_csv(aliases) or [title.strip()],
+                department=department.strip(),
+                location=location.strip(),
+                status=status,  # type: ignore[arg-type]
+                public_description=public_description.strip(),
+                experience_level=experience_level,  # type: ignore[arg-type]
+                min_experience_years=min_experience_years,
+                max_experience_years=max_experience_years,
+                mandatory_skills=split_csv(mandatory_skills),
+                optional_skills=split_csv(optional_skills),
+                responsibilities=split_lines(responsibilities),
+                weightages=weights,
+                verbal_question_count=verbal_question_count,
+                coding_question_count=coding_question_count,
+                programming_languages=[x.lower() for x in split_csv(programming_languages)] or ["python"],
+                sql_dialects=[x.lower() for x in split_csv(sql_dialects)] or ["postgresql", "mysql", "sqlserver"],
+            )
+        except ValidationError as exc:
+            for err in exc.errors():
+                errors.append(err["msg"])
+
+        if not errors and entry is not None:
+            with ctx.db.session() as s:
+                save_role_kb(s, ctx.settings, entry, actor="admin_ui")
+                roles = list_role_kb(s)
+            return templates.TemplateResponse(
+                request,
+                "admin_kb.html",
+                {
+                    "company_name": ctx.settings.company_name,
+                    "roles": roles,
+                    "editing": None,
+                    "experience_levels": EXPERIENCE_LEVELS,
+                    "errors": [],
+                    "success": f"Saved role '{entry.title}' ({entry.job_id}) to Knowledge Base.",
+                },
+            )
+
+        with ctx.db.session() as s:
+            roles = list_role_kb(s)
+        return templates.TemplateResponse(
+            request,
+            "admin_kb.html",
+            {
+                "company_name": ctx.settings.company_name,
+                "roles": roles,
+                "editing": None,
+                "experience_levels": EXPERIENCE_LEVELS,
+                "errors": errors,
+                "success": None,
+            },
+            status_code=422,
+        )
+
+    @app.post("/admin/kb/{job_id}/delete", response_class=HTMLResponse)
+    def admin_kb_delete(request: Request, job_id: str):
+        with ctx.db.session() as s:
+            removed = delete_role_kb(s, job_id, actor="admin_ui")
+            roles = list_role_kb(s)
+        return templates.TemplateResponse(
+            request,
+            "admin_kb.html",
+            {
+                "company_name": ctx.settings.company_name,
+                "roles": roles,
+                "editing": None,
+                "experience_levels": EXPERIENCE_LEVELS,
+                "errors": [] if removed else [f"Role '{job_id}' was not found."],
+                "success": f"Deleted role '{removed.title}' ({job_id}) from Knowledge Base." if removed else None,
+            },
+            status_code=200 if removed else 404,
+        )
+
+    @app.get("/activity-logs", response_class=HTMLResponse)
+    def activity_logs_page(
+        request: Request,
+        q: str = "",
+        actor: str = "",
+        event_type: str = "",
+        date_from: str = "",
+        date_to: str = "",
+    ):
+        from datetime import datetime
+        with ctx.db.session() as s:
+            events = s.scalars(
+                select(WorkflowEvent).order_by(WorkflowEvent.occurred_at.desc(), WorkflowEvent.id.desc()).limit(500)
+            ).all()
+            cand_map = {c.id: (c.full_name or c.email) for c in s.scalars(select(Candidate)).all()}
+
+        rows = []
+        actors_set: set[str] = set()
+        types_set: set[str] = set()
+        for ev in events:
+            actors_set.add(ev.actor)
+            types_set.add(ev.event_type)
+            row = _format_activity_row(ev, cand_map)
+            if actor and ev.actor != actor:
+                continue
+            if event_type and ev.event_type != event_type:
+                continue
+            if date_from:
+                try:
+                    dt_from = datetime.strptime(date_from, "%Y-%m-%d")
+                    if ev.occurred_at < dt_from:
+                        continue
+                except ValueError:
+                    pass
+            if date_to:
+                try:
+                    dt_to = datetime.strptime(date_to, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+                    if ev.occurred_at > dt_to:
+                        continue
+                except ValueError:
+                    pass
+            if q:
+                ql = q.lower()
+                hay = f"{row['action_label']} {row['description']} {row['related_candidate']} {row['actor']} {ev.application_id or ''}".lower()
+                if ql not in hay:
+                    continue
+            rows.append(row)
+
+        return templates.TemplateResponse(
+            request,
+            "activity_logs.html",
+            {
+                "company_name": ctx.settings.company_name,
+                "logs": rows,
+                "actors": sorted(actors_set),
+                "event_types": sorted(types_set),
+                "q": q,
+                "selected_actor": actor,
+                "selected_type": event_type,
+                "date_from": date_from,
+                "date_to": date_to,
+            },
+        )
+
+    # ------------------------------------------------------------------ Phase 2 interactive scheduling pages
+    @app.get("/scheduling/admin", response_class=HTMLResponse)
+    def admin_scheduling_page(request: Request, token: str = ""):
+        from app.db.models import AdminAvailabilityRequest, InterviewRound, SchedulingRequest
+        from app.scheduling.core import round_tz
+        from app.scheduling.parsing import token_hash as sched_tok_hash, verify_sched_token
+
+        aar_id = verify_sched_token(ctx.settings.approval_secret, token)
+        if not aar_id:
+            return HTMLResponse(
+                _approval_html_page(ok=False, title="Invalid Scheduling Link",
+                                    message="The scheduling link is invalid or malformed."),
+                status_code=403,
+            )
+        with ctx.db.session() as s:
+            aar = s.get(AdminAvailabilityRequest, aar_id)
+            if not aar or aar.token_hash != sched_tok_hash(token):
+                return HTMLResponse(
+                    _approval_html_page(ok=False, title="Invalid Scheduling Link",
+                                        message="This scheduling link does not match an active request."),
+                    status_code=403,
+                )
+            if aar.admin_email not in ctx.settings.scheduling_admins:
+                return HTMLResponse(
+                    _approval_html_page(ok=False, title="Unauthorized",
+                                        message="You are not an authorized scheduling admin."),
+                    status_code=403,
+                )
+            if utcnow() > aar.expires_at:
+                return HTMLResponse(
+                    _approval_html_page(ok=False, title="Link Expired",
+                                        message=f"This scheduling link expired at {aar.expires_at:%Y-%m-%d %H:%M} UTC."),
+                    status_code=410,
+                )
+            if aar.status not in ("PENDING", "CLARIFICATION_REQUESTED"):
+                return HTMLResponse(
+                    _approval_html_page(ok=False, title="Already Submitted",
+                                        message=f"Availability has already been submitted ({aar.status})."),
+                    status_code=409,
+                )
+            req = s.get(SchedulingRequest, aar.scheduling_request_id)
+            app_obj = s.get(Application, aar.application_id)
+            rnd = s.get(InterviewRound, req.interview_round_id)
+            job = s.get(JobOpening, app_obj.job_id)
+            cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+            pref = req.candidate_preference or {}
+            pref_block = (f"Candidate preference: {pref.get('raw', '')}" if pref else "")
+            candidate_pref = _format_candidate_pref(pref, rnd.timezone, req.id)
+            resp = templates.TemplateResponse(
+                request,
+                "scheduling_admin.html",
+                {
+                    "token": token,
+                    "candidate_name": safe_name(cand.full_name if cand else None),
+                    "candidate_email": app_obj.reply_to_addr or "",
+                    "job_title": job.title if job else "Role",
+                    "round_name": rnd.name,
+                    "interview_type": rnd.interview_type,
+                    "duration": rnd.duration_minutes,
+                    "request_ref": req.id,
+                    "attempt": f"{req.attempt_number} ({req.kind.lower()})",
+                    "company_tz": rnd.timezone,
+                    "working_days": ", ".join(d.capitalize() for d in ctx.settings.working_days),
+                    "working_hours": ctx.settings.working_hours,
+                    "preference_block": pref_block,
+                    "candidate_pref": candidate_pref,
+                    "form_vals": {},
+                    "option_errors": {},
+                    "error": "",
+                    "success": "",
+                    "status_label": "",
+                },
+            )
+            resp.set_cookie(
+                "vtab_recruiter_session",
+                _sign_role_cookie(ctx.settings.approval_secret, "recruiter", aar.admin_email),
+                httponly=True,
+                samesite="lax",
+                max_age=3600 * 12,
+            )
+            resp.delete_cookie("vtab_candidate_session")
+            return resp
+
+    @app.post("/scheduling/admin", response_class=HTMLResponse)
+    async def admin_scheduling_submit(request: Request):
+        from datetime import datetime as _dt, timedelta as _td
+        from app.db.models import AdminAvailabilityRequest, CandidateSlotOffer, InterviewRound, SchedulingRequest, new_id
+        from app.domain.states import SchedState as Q
+        from app.scheduling.core import (
+            approve_admin_slots, cancel_reminders, round_tz, sched_event, send_candidate_slot_options,
+            validate_admin_slots, walk,
+        )
+        from app.scheduling.parsing import (
+            ParsedSlot, sign_offer_token, token_hash as sched_tok_hash, verify_sched_token,
+        )
+        from app.scheduling.timeutil import local_to_utc, utc_to_local
+
+        form = await request.form()
+        token = str(form.get("token", ""))
+        form_vals = {k: str(v) for k, v in form.items()}
+        aar_id = verify_sched_token(ctx.settings.approval_secret, token)
+        if not aar_id:
+            return HTMLResponse(
+                _approval_html_page(ok=False, title="Invalid Scheduling Link",
+                                    message="The scheduling link is invalid or malformed."),
+                status_code=403,
+            )
+        with ctx.db.session() as s:
+            aar = s.get(AdminAvailabilityRequest, aar_id)
+            if not aar or aar.token_hash != sched_tok_hash(token):
+                return HTMLResponse(
+                    _approval_html_page(ok=False, title="Invalid Scheduling Link",
+                                        message="This scheduling link does not match an active request."),
+                    status_code=403,
+                )
+            if aar.admin_email not in ctx.settings.scheduling_admins:
+                return HTMLResponse(
+                    _approval_html_page(ok=False, title="Unauthorized",
+                                        message="You are not an authorized scheduling admin."),
+                    status_code=403,
+                )
+            if utcnow() > aar.expires_at:
+                return HTMLResponse(
+                    _approval_html_page(ok=False, title="Link Expired",
+                                        message="This scheduling link has expired."),
+                    status_code=410,
+                )
+            if aar.status not in ("PENDING", "CLARIFICATION_REQUESTED"):
+                return HTMLResponse(
+                    _approval_html_page(ok=False, title="Already Submitted",
+                                        message=f"Availability has already been submitted ({aar.status})."),
+                    status_code=409,
+                )
+
+            req = s.get(SchedulingRequest, aar.scheduling_request_id)
+            app_obj = s.get(Application, aar.application_id)
+            rnd = s.get(InterviewRound, req.interview_round_id)
+            job = s.get(JobOpening, app_obj.job_id)
+            cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+            cand_name = safe_name(cand.full_name if cand else None)
+            pref = req.candidate_preference or {}
+            pref_block = (f"Candidate preference: {pref.get('raw', '')}" if pref else "")
+            candidate_pref = _format_candidate_pref(pref, rnd.timezone, req.id)
+
+            def _rerender(err: str, opt_errs: dict[str, str] | None = None):
+                return templates.TemplateResponse(
+                    request,
+                    "scheduling_admin.html",
+                    {
+                        "token": token,
+                        "candidate_name": cand_name,
+                        "candidate_email": app_obj.reply_to_addr or "",
+                        "job_title": job.title if job else "Role",
+                        "round_name": rnd.name,
+                        "interview_type": rnd.interview_type,
+                        "duration": rnd.duration_minutes,
+                        "request_ref": req.id,
+                        "attempt": f"{req.attempt_number} ({req.kind.lower()})",
+                        "company_tz": rnd.timezone,
+                        "working_days": ", ".join(d.capitalize() for d in ctx.settings.working_days),
+                        "working_hours": ctx.settings.working_hours,
+                        "preference_block": pref_block,
+                        "candidate_pref": candidate_pref,
+                        "form_vals": form_vals,
+                        "option_errors": opt_errs or {},
+                        "error": err,
+                        "success": "",
+                        "status_label": "",
+                    },
+                    status_code=400,
+                )
+
+            none_avail = form_vals.get("none_available") == "1"
+            none_reason = form_vals.get("none_reason", "").strip()
+            if none_avail:
+                if not none_reason:
+                    return _rerender("Please mention the reason or your preferred availability.", {"none": "Please enter a reason or preferred availability."})
+                aar.status = "DECLINED"
+                aar.response_summary = none_reason[:1000]
+                aar.responded_at = utcnow()
+                cancel_reminders(s, target_id=aar.id)
+                tz = round_tz(rnd)
+                expires = utcnow() + _td(hours=ctx.settings.offer_expiry_hours)
+                offer = CandidateSlotOffer(
+                    id=new_id("OFR"),
+                    scheduling_request_id=req.id,
+                    application_id=app_obj.id,
+                    options=[],
+                    display_timezone=getattr(tz, "key", rnd.timezone),
+                    expires_at=expires,
+                )
+                s.add(offer)
+                s.flush()
+                exp_local = utc_to_local(expires, tz)
+                offer_token = sign_offer_token(ctx.settings.approval_secret, offer.id, expires)
+                cand_url = f"{ctx.settings.app_base_url.rstrip('/')}/scheduling/candidate?token={offer_token}"
+                enqueue_email(
+                    s, ctx, template_key="sched_candidate_offer", to_addr=app_obj.reply_to_addr,
+                    category="CANDIDATE_SCHEDULING", application=app_obj, idempotency_key=f"offer:{offer.id}",
+                    scheduling_request_id=req.id,
+                    variables={
+                        "candidate_name": cand_name,
+                        "intro": f"The interviewer shared the following note: {none_reason}. Please propose a custom date and time that works for you.",
+                        "job_title": job.title if job else "Role",
+                        "round_name": rnd.name,
+                        "interview_type": rnd.interview_type.lower(),
+                        "duration": rnd.duration_minutes,
+                        "display_tz": getattr(tz, "key", rnd.timezone),
+                        "options": "No pre-selected slots — please use the scheduling link to propose a custom date & time.",
+                        "options_list": [],
+                        "candidate_sched_url": cand_url,
+                        "expires_at": f"{exp_local:%a %d %b %Y %H:%M} {exp_local.tzname()}",
+                        "offer_ref": offer.id,
+                    },
+                )
+                walk(s, req, Q.ADMIN_SLOTS_DECLINED, Q.CANDIDATE_SLOTS_SENT, Q.AWAITING_CANDIDATE_RESPONSE,
+                     reason=f"admin unavailable ({none_reason[:80]}); asked candidate for preference")
+                sched_event(s, app_obj.id, "ADMIN_UNAVAILABLE_REASON", req=req, actor=aar.admin_email,
+                            payload={"reason": none_reason})
+                return templates.TemplateResponse(
+                    request,
+                    "scheduling_admin.html",
+                    {
+                        "token": token,
+                        "candidate_name": cand_name,
+                        "job_title": job.title if job else "Role",
+                        "form_vals": {},
+                        "error": "",
+                        "success": "Your availability note has been saved and sent to the candidate to propose a custom date.",
+                        "status_label": "AWAITING_CANDIDATE_SELECTION",
+                    },
+                )
+
+            tz = round_tz(rnd)
+            parsed: list[ParsedSlot] = []
+            opt_keys: list[str] = []
+            opt_errs: dict[str, str] = {}
+            for idx in (1, 2, 3):
+                if form_vals.get(f"opt{idx}_checked") == "1":
+                    d_str = form_vals.get(f"opt{idx}_date", "").strip()
+                    t_str = form_vals.get(f"opt{idx}_time", "").strip()
+                    if not d_str or not t_str:
+                        msg = f"Please select both date and time for Option {idx}."
+                        return _rerender(msg, {f"opt{idx}": msg})
+                    try:
+                        loc_start = _dt.strptime(f"{d_str} {t_str}", "%Y-%m-%d %H:%M")
+                        start_utc = local_to_utc(loc_start, tz)
+                    except Exception as exc:
+                        msg = f"Invalid date/time for Option {idx}: {exc}"
+                        return _rerender(msg, {f"opt{idx}": msg})
+                    end_utc = start_utc + _td(minutes=rnd.duration_minutes)
+                    parsed.append(ParsedSlot(source=f"Option {idx}: {d_str} {t_str}", start_utc=start_utc,
+                                             end_utc=end_utc, tz=rnd.timezone))
+                    opt_keys.append(f"opt{idx}")
+            if form_vals.get("custom_checked") == "1":
+                d_str = form_vals.get("custom_date", "").strip()
+                t_str = form_vals.get("custom_time", "").strip()
+                if not d_str or not t_str:
+                    msg = "Please select both date and time for Option 4 (Custom Date)."
+                    return _rerender(msg, {"custom": msg})
+                try:
+                    loc_start = _dt.strptime(f"{d_str} {t_str}", "%Y-%m-%d %H:%M")
+                    start_utc = local_to_utc(loc_start, tz)
+                except Exception as exc:
+                    msg = f"Invalid custom date/time: {exc}"
+                    return _rerender(msg, {"custom": msg})
+                end_utc = start_utc + _td(minutes=rnd.duration_minutes)
+                remarks = form_vals.get("custom_remarks", "").strip()
+                parsed.append(ParsedSlot(source=f"Custom: {d_str} {t_str}" + (f" ({remarks})" if remarks else ""),
+                                         start_utc=start_utc, end_utc=end_utc, tz=rnd.timezone))
+                opt_keys.append("custom")
+
+            if not parsed:
+                return _rerender("Select at least one available slot (Options 1–3, Custom Date, or None available).")
+
+            checked = validate_admin_slots(ctx, s, req, parsed, duration=rnd.duration_minutes)
+            valid_slots = [sl for sl, err in checked if err is None]
+            errors: list[str] = []
+            for ok_key, (sl, err) in zip(opt_keys, checked):
+                if err is not None:
+                    msg = f"{sl.source}: {err}"
+                    errors.append(msg)
+                    opt_errs[ok_key] = msg
+            if errors or not valid_slots:
+                return _rerender(" ; ".join(errors) or "No valid interview slots provided.", opt_errs)
+
+            aar.status = "RESPONDED"
+            aar.responded_at = utcnow()
+            aar.response_summary = form_vals.get("custom_remarks", "").strip() or f"{len(valid_slots)} slot(s) via web"
+            cancel_reminders(s, target_id=aar.id)
+            walk(s, req, Q.ADMIN_AVAILABILITY_RECEIVED, reason=f"{len(valid_slots)} slot(s) submitted via web")
+            approved = [sl for sl in approve_admin_slots(s, req, aar, checked, aar.admin_email) if sl.status == "APPROVED"]
+            intro = ("Here are the available interview times for your upcoming interview."
+                     if req.kind == "INITIAL" else "Here are the revised interview times approved by our team.")
+            send_candidate_slot_options(ctx, s, req, [sl.id for sl in approved], intro=intro,
+                                        revised=req.kind != "INITIAL")
+            return templates.TemplateResponse(
+                request,
+                "scheduling_admin.html",
+                {
+                    "token": token,
+                    "candidate_name": cand_name,
+                    "job_title": job.title if job else "Role",
+                    "form_vals": {},
+                    "error": "",
+                    "success": f"Availability submitted! {len(approved)} slot(s) have been sent to {cand_name}.",
+                    "status_label": "AWAITING_CANDIDATE_SELECTION",
+                },
+            )
+
+    @app.get("/scheduling/candidate", response_class=HTMLResponse)
+    def candidate_scheduling_page(request: Request, token: str = ""):
+        from app.db.models import AdminAvailabilitySlot, CandidateSlotOffer, InterviewRound, SchedulingRequest
+        from app.scheduling.core import round_tz
+        from app.scheduling.parsing import verify_offer_token
+        from app.scheduling.timeutil import fmt_range, resolve_tz, utc_to_local
+
+        offer_id = verify_offer_token(ctx.settings.approval_secret, token)
+        if not offer_id:
+            return HTMLResponse(
+                _candidate_status_page(ok=False, title="Invalid Scheduling Link",
+                                       message="The scheduling link is invalid or malformed."),
+                status_code=403,
+            )
+        with ctx.db.session() as s:
+            offer = s.get(CandidateSlotOffer, offer_id)
+            if not offer:
+                return HTMLResponse(
+                    _candidate_status_page(ok=False, title="Invalid Scheduling Link",
+                                           message="This scheduling link does not match an active offer."),
+                    status_code=403,
+                )
+            if utcnow() > offer.expires_at:
+                if offer.status == "ACTIVE":
+                    offer.status = "EXPIRED"
+                req_obj = s.get(SchedulingRequest, offer.scheduling_request_id)
+                app_obj = s.get(Application, offer.application_id)
+                job = s.get(JobOpening, app_obj.job_id) if app_obj and app_obj.job_id else None
+                cand = s.get(Candidate, app_obj.candidate_id) if app_obj and app_obj.candidate_id else None
+                disp_tz = resolve_tz(offer.display_timezone) or round_tz(s.get(InterviewRound, req_obj.interview_round_id))
+                exp_local = utc_to_local(offer.expires_at, disp_tz)
+                resp = HTMLResponse(
+                    _expired_scheduling_page(
+                        candidate_name=safe_name(cand.full_name if cand else None) if cand else "",
+                        job_title=job.title if job else "",
+                        request_ref=req_obj.id if req_obj else offer.scheduling_request_id,
+                        expires_text=f"{exp_local:%a %d %b %Y %H:%M} {exp_local.tzname()}",
+                    ),
+                    status_code=410,
+                )
+                resp.set_cookie("vtab_candidate_session",
+                                _sign_role_cookie(ctx.settings.approval_secret, "candidate", offer.id),
+                                httponly=True, samesite="lax", max_age=3600 * 24)
+                return resp
+            if offer.status != "ACTIVE":
+                resp = HTMLResponse(
+                    _candidate_status_page(
+                        ok=True,
+                        title="Already Submitted",
+                        message=(
+                            "Your interview availability response has already been recorded successfully. "
+                            "Your response is with the recruitment team. You will receive an email notification "
+                            "once your interview is scheduled."
+                        ),
+                    ),
+                    status_code=409,
+                )
+                resp.set_cookie("vtab_candidate_session",
+                                _sign_role_cookie(ctx.settings.approval_secret, "candidate", offer.id),
+                                httponly=True, samesite="lax", max_age=3600 * 24)
+                return resp
+            req = s.get(SchedulingRequest, offer.scheduling_request_id)
+            app_obj = s.get(Application, offer.application_id)
+            rnd = s.get(InterviewRound, req.interview_round_id)
+            job = s.get(JobOpening, app_obj.job_id)
+            cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+            disp_tz = resolve_tz(offer.display_timezone) or round_tz(rnd)
+            exp_local = utc_to_local(offer.expires_at, disp_tz)
+            options_list = []
+            for opt in (offer.options or []):
+                sl = s.get(AdminAvailabilitySlot, opt["slot_id"])
+                if sl:
+                    options_list.append({"n": opt["n"], "slot_id": sl.id, "label": fmt_range(sl.start_utc, sl.end_utc, disp_tz)})
+            intro = (
+                "The Admin has provided the following interview availability. Please select your preferred slot."
+                if options_list else
+                "Please propose your preferred interview date and time below."
+            )
+            resp = templates.TemplateResponse(
+                request,
+                "scheduling_candidate.html",
+                {
+                    "token": token,
+                    "candidate_name": safe_name(cand.full_name if cand else None),
+                    "job_title": job.title if job else "Role",
+                    "round_name": rnd.name,
+                    "interview_type": rnd.interview_type,
+                    "duration": rnd.duration_minutes,
+                    "display_tz": getattr(disp_tz, "key", rnd.timezone),
+                    "expires_at": f"{exp_local:%a %d %b %Y %H:%M} {exp_local.tzname()}",
+                    "intro": intro,
+                    "options_list": options_list,
+                    "selected_val": "",
+                    "form_vals": {},
+                    "error": "",
+                    "success": "",
+                    "confirmed_when": "",
+                    "interview_ref": "",
+                    "meet_url": "",
+                },
+            )
+            resp.set_cookie("vtab_candidate_session",
+                            _sign_role_cookie(ctx.settings.approval_secret, "candidate", offer.id),
+                            httponly=True, samesite="lax", max_age=3600 * 24)
+            return resp
+
+    @app.post("/scheduling/candidate", response_class=HTMLResponse)
+    async def candidate_scheduling_submit(request: Request):
+        from app.db.models import AdminAvailabilitySlot, CandidateSlotOffer, Interview, InterviewRound, MeetingLink, SchedulingRequest
+        from app.domain.states import SchedState as Q
+        from app.scheduling.agent import CalendarRetry, _book
+        from app.scheduling.core import (
+            cancel_reminders, create_scheduling_request, request_admin_availability, round_tz, sched_event,
+            sched_transition, walk,
+        )
+        from app.scheduling.parsing import verify_offer_token
+        from app.scheduling.timeutil import fmt_range, resolve_tz, utc_to_local
+
+        form = await request.form()
+        token = str(form.get("token", ""))
+        form_vals = {k: str(v) for k, v in form.items()}
+        selection = form_vals.get("selection", "").strip()
+        offer_id = verify_offer_token(ctx.settings.approval_secret, token)
+        if not offer_id:
+            return HTMLResponse(
+                _candidate_status_page(ok=False, title="Invalid Scheduling Link",
+                                       message="The scheduling link is invalid or malformed."),
+                status_code=403,
+            )
+        with ctx.db.session() as s:
+            offer = s.get(CandidateSlotOffer, offer_id)
+            if not offer:
+                return HTMLResponse(
+                    _candidate_status_page(ok=False, title="Invalid Scheduling Link",
+                                           message="This scheduling link does not match an active offer."),
+                    status_code=403,
+                )
+            if utcnow() > offer.expires_at:
+                if offer.status == "ACTIVE":
+                    offer.status = "EXPIRED"
+                req_obj = s.get(SchedulingRequest, offer.scheduling_request_id)
+                app_obj = s.get(Application, offer.application_id)
+                job = s.get(JobOpening, app_obj.job_id) if app_obj and app_obj.job_id else None
+                cand = s.get(Candidate, app_obj.candidate_id) if app_obj and app_obj.candidate_id else None
+                disp_tz = resolve_tz(offer.display_timezone) or round_tz(s.get(InterviewRound, req_obj.interview_round_id))
+                exp_local = utc_to_local(offer.expires_at, disp_tz)
+                return HTMLResponse(
+                    _expired_scheduling_page(
+                        candidate_name=safe_name(cand.full_name if cand else None) if cand else "",
+                        job_title=job.title if job else "",
+                        request_ref=req_obj.id if req_obj else offer.scheduling_request_id,
+                        expires_text=f"{exp_local:%a %d %b %Y %H:%M} {exp_local.tzname()}",
+                    ),
+                    status_code=410,
+                )
+            if offer.status != "ACTIVE":
+                return HTMLResponse(
+                    _candidate_status_page(
+                        ok=True,
+                        title="Already Submitted",
+                        message=(
+                            "Your interview availability response has already been recorded successfully. "
+                            "Your response is with the recruitment team. You will receive an email notification "
+                            "once your interview is scheduled."
+                        ),
+                    ),
+                    status_code=409,
+                )
+
+            req = s.get(SchedulingRequest, offer.scheduling_request_id)
+            app_obj = s.get(Application, offer.application_id)
+            rnd = s.get(InterviewRound, req.interview_round_id)
+            job = s.get(JobOpening, app_obj.job_id)
+            cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+            cand_name = safe_name(cand.full_name if cand else None)
+            disp_tz = resolve_tz(offer.display_timezone) or round_tz(rnd)
+            exp_local = utc_to_local(offer.expires_at, disp_tz)
+            options_list = []
+            for opt in (offer.options or []):
+                sl = s.get(AdminAvailabilitySlot, opt["slot_id"])
+                if sl:
+                    options_list.append({"n": opt["n"], "slot_id": sl.id, "label": fmt_range(sl.start_utc, sl.end_utc, disp_tz)})
+
+            def _rerender(err: str):
+                return templates.TemplateResponse(
+                    request,
+                    "scheduling_candidate.html",
+                    {
+                        "token": token,
+                        "candidate_name": cand_name,
+                        "job_title": job.title if job else "Role",
+                        "round_name": rnd.name,
+                        "interview_type": rnd.interview_type,
+                        "duration": rnd.duration_minutes,
+                        "display_tz": getattr(disp_tz, "key", rnd.timezone),
+                        "expires_at": f"{exp_local:%a %d %b %Y %H:%M} {exp_local.tzname()}",
+                        "intro": "Please select your preferred interview slot.",
+                        "options_list": options_list,
+                        "selected_val": selection,
+                        "form_vals": form_vals,
+                        "error": err,
+                        "success": "",
+                        "confirmed_when": "",
+                        "interview_ref": "",
+                        "meet_url": "",
+                    },
+                    status_code=400,
+                )
+
+            if not selection:
+                return _rerender("Please select an option, custom date, or provide a reason.")
+
+            if selection.startswith("option_"):
+                try:
+                    chosen_n = int(selection.split("_", 1)[1])
+                except ValueError:
+                    return _rerender("Invalid option selected.")
+                match = next((o for o in (offer.options or []) if o["n"] == chosen_n), None)
+                if not match:
+                    return _rerender("Selected option is no longer available.")
+                slot = s.get(AdminAvailabilitySlot, match["slot_id"])
+                if not slot:
+                    return _rerender("Selected slot could not be found.")
+                offer.status = "ACCEPTED"
+                offer.selected_slot_id = slot.id
+                offer.response_kind = "ACCEPT_SLOT"
+                offer.responded_at = utcnow()
+                for o in offer.options:
+                    if o["slot_id"] != slot.id:
+                        other = s.get(AdminAvailabilitySlot, o["slot_id"])
+                        if other and other.status == "OFFERED":
+                            other.status = "RELEASED"
+                cancel_reminders(s, req_id=req.id)
+                sched_transition(s, req, Q.CANDIDATE_ACCEPTED, reason=f"candidate accepted option {chosen_n} via web",
+                                 actor=app_obj.reply_to_addr, payload={"slot": slot.id, "offer": offer.id})
+                sched_event(s, app_obj.id, "CANDIDATE_ACCEPTED", req=req, actor=app_obj.reply_to_addr,
+                            payload={"slot": slot.id})
+                try:
+                    _book(ctx, s, req, slot)
+                except CalendarRetry:
+                    enqueue_task(s, "BOOK_INTERVIEW", {"request_id": req.id, "slot_id": slot.id},
+                                 idempotency_key=f"book:{req.id}:{slot.id}", application_id=app_obj.id, max_attempts=8)
+                iv = s.scalar(select(Interview).where(Interview.scheduling_request_id == req.id))
+                return templates.TemplateResponse(
+                    request,
+                    "scheduling_candidate.html",
+                    {
+                        "token": token,
+                        "candidate_name": cand_name,
+                        "job_title": job.title if job else "Role",
+                        "form_vals": {},
+                        "selected_val": "",
+                        "error": "",
+                        "success": "Your interview slot is confirmed! Confirmation emails have been sent.",
+                        "confirmed_when": fmt_range(slot.start_utc, slot.end_utc, disp_tz),
+                        "interview_ref": iv.id if iv else req.id,
+                        "meet_url": iv.meet_url if iv and iv.meet_url else "",
+                    },
+                )
+
+            pref_date, pref_time = "", ""
+            if selection == "custom":
+                c_date = form_vals.get("custom_date", "").strip()
+                c_time = form_vals.get("custom_time", "").strip()
+                c_rem = form_vals.get("custom_remarks", "").strip()
+                if not c_date or not c_time:
+                    return _rerender("Please choose both your preferred date and time.")
+                pref_date, pref_time = c_date, c_time
+                raw_pref = f"Preferred custom slot: {c_date} {c_time} {getattr(disp_tz, 'key', rnd.timezone)}"
+                if c_rem:
+                    raw_pref += f" — Remarks: {c_rem}"
+                summary = f"{c_date} {c_time}"
+            elif selection == "none":
+                n_reason = form_vals.get("none_reason", "").strip()
+                if not n_reason:
+                    return _rerender("Please mention your preferred interview date, time, or reason.")
+                raw_pref = n_reason
+                summary = n_reason[:120]
+            else:
+                return _rerender("Invalid selection.")
+
+            offer.status = "RESCHEDULE_REQUESTED"
+            offer.response_kind = "RESCHEDULE_REQUEST"
+            offer.responded_at = utcnow()
+            cancel_reminders(s, req_id=req.id)
+            sched_transition(s, req, Q.CANDIDATE_RESCHEDULE_REQUESTED, reason="candidate requested custom slot via web",
+                             actor=app_obj.reply_to_addr)
+            sched_event(s, app_obj.id, "CANDIDATE_RESCHEDULE_REQUESTED", req=req, actor=app_obj.reply_to_addr,
+                        payload={"raw": raw_pref})
+            pref_dict = {
+                "raw": raw_pref,
+                "summary": summary,
+                "date": pref_date,
+                "time": pref_time,
+                "tz": getattr(disp_tz, "key", rnd.timezone),
+            }
+            new_req = create_scheduling_request(
+                ctx, s, app_obj, rnd, kind="RESCHEDULE",
+                reason=f"candidate requested custom date via web: {summary}",
+                parent=req, preference=pref_dict,
+            )
+            walk(s, new_req, Q.RESCHEDULE_PREFERENCE_CAPTURED, reason="candidate custom date captured")
+            request_admin_availability(ctx, s, new_req, heading="Reschedule availability needed (candidate custom request)")
+            return templates.TemplateResponse(
+                request,
+                "scheduling_candidate.html",
+                {
+                    "token": token,
+                    "candidate_name": cand_name,
+                    "job_title": job.title if job else "Role",
+                    "form_vals": {},
+                    "selected_val": "",
+                    "error": "",
+                    "success": "Your preferred date/time request has been sent to the interviewer for approval.",
+                    "confirmed_when": "",
+                    "interview_ref": "",
+                    "meet_url": "",
+                },
+            )
+
+    @app.post("/dashboard/{app_id}/scheduling/resend")
+    def resend_scheduling_offer(app_id: str):
+        from app.db.models import AdminAvailabilityRequest, CandidateSlotOffer, Interview, SchedulingRequest
+        from app.domain.states import SchedState as Q
+        from app.scheduling.core import cancel_reminders, request_admin_availability, walk
+
+        with ctx.db.session() as s:
+            app_obj = s.get(Application, app_id)
+            if not app_obj:
+                raise HTTPException(status_code=404, detail="Application not found")
+            existing_iv = s.scalar(select(Interview).where(Interview.application_id == app_id,
+                                                            Interview.status == "SCHEDULED"))
+            if existing_iv:
+                return RedirectResponse(url=f"/dashboard/{app_id}?msg=Interview+already+confirmed", status_code=303)
+            req = s.scalars(select(SchedulingRequest).where(SchedulingRequest.application_id == app_id)
+                            .order_by(SchedulingRequest.created_at.desc())).first()
+            if not req:
+                return RedirectResponse(url=f"/dashboard/{app_id}?err=No+scheduling+request+found", status_code=303)
+            for off in s.scalars(select(CandidateSlotOffer).where(CandidateSlotOffer.scheduling_request_id == req.id,
+                                                                   CandidateSlotOffer.status == "ACTIVE")):
+                off.status = "SUPERSEDED"
+                cancel_reminders(s, target_id=off.id)
+            for aar in s.scalars(select(AdminAvailabilityRequest).where(
+                    AdminAvailabilityRequest.scheduling_request_id == req.id,
+                    AdminAvailabilityRequest.status.in_(["PENDING", "CLARIFICATION_REQUESTED"]))):
+                aar.status = "SUPERSEDED"
+                cancel_reminders(s, target_id=aar.id)
+            if Q(req.status) not in (Q.AWAITING_ADMIN_AVAILABILITY, Q.ADMIN_AVAILABILITY_REQUESTED):
+                walk(s, req, Q.AWAITING_ADMIN_AVAILABILITY, reason="admin initiated resend scheduling offer")
+            request_admin_availability(ctx, s, req, heading="Resend scheduling offer - confirm interview availability")
+        return RedirectResponse(url=f"/dashboard/{app_id}?msg=New+scheduling+availability+request+sent+to+Admin", status_code=303)
+
+    # ----------------------------------------------------------------------- Phase 3: AI Interview & Coding
+    def _auth_interview_token(request: Request, session_id: str, *, allow_proctor: bool = False):
+        from app.interview.tokens import verify_interview_token
+        tok = request.query_params.get("token") or request.headers.get("X-Interview-Token", "")
+        if not tok:
+            return None
+        info = verify_interview_token(ctx.settings.approval_secret, tok)
+        if info is None or info.session_id != session_id:
+            return None
+        if info.prefix == "PRC" and not allow_proctor:
+            return None
+        return info
+
+    @app.post("/dashboard/{app_id}/interview/select-set")
+    def select_phase3_question_set(
+        app_id: str,
+        selected_set: str = Form(...),
+        selected_by: str = Form("admin"),
+        override_reason: str = Form(""),
+    ):
+        from urllib.parse import quote_plus
+        from app.interview.service import InterviewService
+        with ctx.db.session() as s:
+            try:
+                sel = InterviewService(ctx).select_question_set_for_application(
+                    s,
+                    application_id=app_id,
+                    selected_set=selected_set,
+                    selected_by=selected_by.strip() or "admin",
+                    override_reason=override_reason,
+                )
+            except ValueError as exc:
+                return RedirectResponse(url=f"/dashboard/{app_id}?err={quote_plus(str(exc))}", status_code=303)
+        return RedirectResponse(
+            url=f"/dashboard/{app_id}?msg={quote_plus(f'Selected Set {sel.selected_set} (v{sel.question_bank_version}) for interview.')}",
+            status_code=303,
+        )
+
+    @app.post("/dashboard/{app_id}/interview/launch")
+    def launch_phase3_interview(app_id: str):
+        from urllib.parse import quote_plus
+        from app.db.models import CandidateQuestionSetSelection, Interview
+        from app.interview.service import InterviewService
+        with ctx.db.session() as s:
+            sel = s.scalar(
+                select(CandidateQuestionSetSelection).where(
+                    CandidateQuestionSetSelection.application_id == app_id,
+                    CandidateQuestionSetSelection.is_active == True,  # noqa: E712
+                )
+            )
+            if sel is None:
+                return RedirectResponse(
+                    url=f"/dashboard/{app_id}?err={quote_plus('Please select Set A or Set B in Interview Question Set Selection before launching.')}",
+                    status_code=303,
+                )
+            iv = s.scalar(
+                select(Interview)
+                .where(Interview.application_id == app_id, Interview.status.in_(["SCHEDULED", "RESCHEDULED"]))
+                .order_by(Interview.created_at.desc())
+            )
+            if iv is None:
+                return RedirectResponse(url=f"/dashboard/{app_id}?err={quote_plus('No confirmed interview found.')}", status_code=303)
+            svc = InterviewService(ctx)
+            sess, _, _ = svc.create_session_for_interview(
+                s, interview_id=iv.id, send_invitation=True, actor="recruiter", question_set=sel.selected_set
+            )
+            msg = f"Phase 3 interview workspace {sess.id} (Set {sess.selected_set}) ready and invitation queued."
+        return RedirectResponse(url=f"/dashboard/{app_id}?msg={quote_plus(msg)}", status_code=303)
+
+    @app.get("/interview/candidate", response_class=HTMLResponse)
+    def candidate_interview_workspace(request: Request, token: str = ""):
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        from app.interview.tokens import verify_interview_token
+        info = verify_interview_token(ctx.settings.approval_secret, token, expected_prefix="INT")
+        if info is None:
+            return HTMLResponse(
+                _candidate_status_page(
+                    ok=False,
+                    title="Invalid or Expired Interview Link",
+                    message="This interview link is invalid or has expired. Please contact the recruitment team for a new link.",
+                ),
+                status_code=403,
+            )
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, info.session_id)
+            if sess is None:
+                return HTMLResponse(
+                    _candidate_status_page(ok=False, title="Interview Not Found", message="No matching interview session was found."),
+                    status_code=404,
+                )
+            if sess.jitsi_room_closed:
+                resp410 = HTMLResponse(
+                    _candidate_status_page(
+                        ok=True,
+                        title="Interview Completed",
+                        message="This interview session has already been completed and closed. Thank you for participating.",
+                    ),
+                    status_code=410,
+                )
+                resp410.set_cookie(
+                    "vtab_candidate_session",
+                    _sign_role_cookie(ctx.settings.approval_secret, "candidate", info.subject_email),
+                    httponly=True,
+                    samesite="lax",
+                    max_age=3600 * 12,
+                )
+                return resp410
+            svc = InterviewService(ctx)
+            svc.mark_link_opened(s, sess, actor=info.subject_email)
+            ws = svc.get_workspace_state(s, sess)
+        resp = templates.TemplateResponse(request, "interview_workspace.html", {"ws": ws, "token": token})
+        resp.set_cookie(
+            "vtab_candidate_session",
+            _sign_role_cookie(ctx.settings.approval_secret, "candidate", info.subject_email),
+            httponly=True,
+            samesite="lax",
+            max_age=3600 * 12,
+        )
+        return resp
+
+    @app.get("/api/interviews/{session_id}/workspace")
+    def api_interview_workspace(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id, allow_proctor=True)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            return JSONResponse(InterviewService(ctx).get_workspace_state(s, sess))
+
+    @app.post("/api/interviews/{session_id}/consent")
+    async def api_interview_consent(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        body = await request.json()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                c = InterviewService(ctx).record_consent(
+                    s,
+                    sess,
+                    transcription_consented=bool(body.get("transcription_consented", False)),
+                    recording_consented=bool(body.get("recording_consented", False)),
+                    proctoring_acknowledged=bool(body.get("proctoring_acknowledged", False)),
+                    actor=info.subject_email,
+                )
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=503)
+            return JSONResponse({"status": sess.status, "transcription_consented": c.transcription_consented, "recording_consented": c.recording_consented})
+
+    @app.post("/api/interviews/{session_id}/device-check")
+    async def api_interview_device_check(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        body = await request.json()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                dc = InterviewService(ctx).record_device_check(
+                    s,
+                    sess,
+                    microphone_ok=bool(body.get("microphone_ok", False)),
+                    camera_ok=bool(body.get("camera_ok", False)),
+                    speaker_ok=bool(body.get("speaker_ok", False)),
+                    network_ok=bool(body.get("network_ok", False)),
+                    browser_info=str(body.get("browser_info", "")),
+                    actor=info.subject_email,
+                )
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=503)
+            return JSONResponse({"status": sess.status, "microphone_ok": dc.microphone_ok})
+
+    @app.post("/api/interviews/{session_id}/join")
+    def api_interview_join(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                return JSONResponse(InterviewService(ctx).join_session(s, sess, actor=info.subject_email))
+            except ValueError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=409)
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=503)
+
+    @app.post("/api/interviews/{session_id}/pause")
+    def api_interview_pause(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id, allow_proctor=True)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            InterviewService(ctx).pause_session(s, sess, actor=info.subject_email)
+            return JSONResponse({"status": sess.status})
+
+    @app.post("/api/interviews/{session_id}/resume")
+    def api_interview_resume(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id, allow_proctor=True)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                InterviewService(ctx).resume_session(s, sess, actor=info.subject_email)
+                return JSONResponse({"status": sess.status})
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=503)
+
+    @app.get("/api/interviews/{session_id}/current-question")
+    def api_interview_current_question(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id, allow_proctor=True)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            q = InterviewService(ctx).get_current_question(s, sess)
+            if q is None:
+                return JSONResponse({"question": None})
+            return JSONResponse({"question": {"id": q.id, "sequence": q.sequence, "text": q.question_text, "type": q.question_type}})
+
+    @app.post("/api/interviews/{session_id}/answers")
+    async def api_interview_answers(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        body = await request.json()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                res = InterviewService(ctx).submit_answer(
+                    s,
+                    sess,
+                    raw_transcript=str(body.get("raw_transcript", "")),
+                    normalized_transcript=str(body.get("normalized_transcript", "")),
+                    confidence=float(body.get("confidence", 1.0)),
+                    candidate_correction=str(body.get("candidate_correction", "")),
+                    actor=info.subject_email,
+                )
+                return JSONResponse(res)
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=503)
+            except ValueError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.post("/api/interviews/{session_id}/transcript-segments")
+    async def api_interview_transcript_segments(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        body = await request.json()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            seg = InterviewService(ctx).record_transcript_segment(
+                s,
+                sess,
+                raw_text=str(body.get("raw_text", "")),
+                normalized_text=str(body.get("normalized_text", "")),
+                confidence=float(body.get("confidence", 1.0)),
+                speaker=str(body.get("speaker", "CANDIDATE")),
+                question_id=body.get("question_id"),
+            )
+            return JSONResponse({"segment_id": seg.id, "low_confidence_flag": seg.low_confidence_flag, "consented": seg.consented})
+
+    @app.get("/api/interviews/{session_id}/coding-assessment")
+    def api_interview_coding_assessment(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            ws = InterviewService(ctx).get_workspace_state(s, sess)
+            return JSONResponse({"coding_assessment": ws.get("coding_assessment")})
+
+    @app.post("/api/interviews/{session_id}/code-runs")
+    async def api_interview_code_runs(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        body = await request.json()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                res = InterviewService(ctx).run_code(
+                    s,
+                    sess,
+                    language=str(body.get("language", "python")),
+                    source_code=str(body.get("source_code", "")),
+                    assessment_id=body.get("assessment_id"),
+                    actor=info.subject_email,
+                )
+                return JSONResponse(res)
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=503)
+            except ValueError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.get("/api/interviews/{session_id}/code-runs/{run_id}")
+    def api_interview_code_run_detail(session_id: str, run_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import CodeExecutionRun
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        with ctx.db.session() as s:
+            run_row = s.get(CodeExecutionRun, run_id)
+            if run_row is None or run_row.interview_session_id != session_id:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            return JSONResponse({
+                "run_id": run_row.id,
+                "status": run_row.status,
+                "visible_passed": run_row.visible_passed,
+                "visible_total": run_row.visible_total,
+                "stdout": run_row.stdout,
+                "stderr": run_row.stderr,
+                "security_flags": run_row.security_flags,
+            })
+
+    @app.post("/api/interviews/{session_id}/code-submissions")
+    async def api_interview_code_submissions(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        body = await request.json()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                sub = InterviewService(ctx).submit_code(
+                    s,
+                    sess,
+                    language=str(body.get("language", "python")),
+                    source_code=str(body.get("source_code", "")),
+                    assessment_id=body.get("assessment_id"),
+                    actor=info.subject_email,
+                )
+                return JSONResponse({"submission_id": sub.id, "is_final": sub.is_final, "code_sha256": sub.code_sha256, "status": sess.status})
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=503)
+            except ValueError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.post("/api/interviews/{session_id}/complete")
+    async def api_interview_complete(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id, allow_proctor=True)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        interrupted = False
+        try:
+            body = await request.json()
+            interrupted = bool(body.get("interrupted", False))
+        except Exception:
+            pass
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            rep = InterviewService(ctx).complete_session(s, sess, interrupted=interrupted, actor=info.subject_email)
+            return JSONResponse({"report_id": rep.id, "status": sess.status})
+
+    @app.post("/api/interviews/{session_id}/proctor/presence")
+    async def api_interview_proctor_presence(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id, allow_proctor=True)
+        if info is None or info.prefix != "PRC":
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        body = await request.json()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                ps = InterviewService(ctx).record_proctor_presence(
+                    s,
+                    sess,
+                    proctor_email=info.subject_email,
+                    presence_state=str(body.get("presence_state", "PRESENT")),
+                )
+                return JSONResponse({"proctor_session_id": ps.id, "presence_state": ps.presence_state})
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=403)
+
+    @app.post("/api/interviews/{session_id}/proctor/incidents")
+    async def api_interview_proctor_incidents(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id, allow_proctor=True)
+        if info is None or info.prefix != "PRC":
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        body = await request.json()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                inc = InterviewService(ctx).record_proctor_incident(
+                    s,
+                    sess,
+                    proctor_email=info.subject_email,
+                    category=str(body.get("category", "operational")),
+                    note=str(body.get("note", "")),
+                    escalated=bool(body.get("escalated", False)),
+                )
+                return JSONResponse({"incident_id": inc.id, "category": inc.category})
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=403)
+
+    @app.get("/api/interviews/{session_id}/report")
+    def api_interview_report(session_id: str):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewReport
+        with ctx.db.session() as s:
+            rep = s.scalar(select(InterviewReport).where(InterviewReport.interview_session_id == session_id))
+            if rep is None:
+                return JSONResponse({"detail": "Report not found"}, status_code=404)
+            return JSONResponse({
+                "report_id": rep.id,
+                "session_status": rep.session_status,
+                "summary": rep.summary,
+                "evaluation": rep.evaluation,
+                "recruiter_review": rep.recruiter_review,
+            })
+
+    @app.post("/api/interviews/{session_id}/code-draft")
+    async def api_interview_code_draft(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        body = await request.json()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            InterviewService(ctx).save_draft_code(
+                s,
+                sess,
+                assessment_id=body.get("assessment_id"),
+                language=str(body.get("language", "python")),
+                source_code=str(body.get("source_code", "")),
+            )
+            return JSONResponse({"saved": True})
+
+    @app.post("/api/interviews/{session_id}/audio")
+    async def api_interview_audio(session_id: str, request: Request):
+        from fastapi.responses import JSONResponse
+        from app.db.models import InterviewSession
+        from app.interview.service import InterviewService
+        info = _auth_interview_token(request, session_id)
+        if info is None:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        raw = await request.body()
+        with ctx.db.session() as s:
+            sess = s.get(InterviewSession, session_id)
+            if sess is None:
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            try:
+                art = InterviewService(ctx).save_audio_recording(s, sess, audio_bytes=raw)
+                return JSONResponse({"recording_id": art.id, "storage_key": art.storage_key})
+            except PermissionError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=403)
+
+    @app.get("/dashboard/{app_id}/interview/{session_id}/report.pdf")
+    def download_interview_pdf_report(app_id: str, session_id: str):
+        from app.db.models import InterviewReport, InterviewSession
+        from app.interview.pdf_report import build_interview_pdf_bytes
+        from app.interview.service import InterviewService
+        with ctx.db.session() as s:
+            rep = s.scalar(
+                select(InterviewReport).where(
+                    InterviewReport.interview_session_id == session_id,
+                    InterviewReport.application_id == app_id,
+                )
+            )
+            if rep is None:
+                raise HTTPException(status_code=404, detail="Interview report not found")
+            if not rep.evaluation:
+                sess = s.get(InterviewSession, session_id)
+                if sess is not None:
+                    rep = InterviewService(ctx).generate_report(s, sess)
+            pdf_bytes = build_interview_pdf_bytes(rep.summary or {}, rep.evaluation or {})
+            if rep.pdf_storage_key:
+                pdf_dest = ctx.settings.local_storage_dir / rep.pdf_storage_key
+                pdf_dest.parent.mkdir(parents=True, exist_ok=True)
+                pdf_dest.write_bytes(pdf_bytes)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="interview_report_{session_id}.pdf"'},
+        )
+
+    @app.post("/dashboard/{app_id}/interview/{session_id}/review")
+    def save_interview_recruiter_review(
+        app_id: str,
+        session_id: str,
+        reviewed_by: str = Form(""),
+        override_notes: str = Form(""),
+    ):
+        from urllib.parse import quote_plus
+        from app.db.models import InterviewReport
+        from app.interview.pdf_report import build_interview_pdf_bytes
+        with ctx.db.session() as s:
+            rep = s.scalar(
+                select(InterviewReport).where(
+                    InterviewReport.interview_session_id == session_id,
+                    InterviewReport.application_id == app_id,
+                )
+            )
+            if rep is None:
+                raise HTTPException(status_code=404, detail="Interview report not found")
+            rr = {
+                "reviewed_by": reviewed_by.strip(),
+                "override_notes": override_notes.strip(),
+                "reviewed_at": utcnow().isoformat(),
+            }
+            rep.recruiter_review = rr
+            ev = dict(rep.evaluation or {})
+            ev["recruiter_review"] = rr
+            rep.evaluation = ev
+            if rep.pdf_storage_key:
+                pdf_dest = ctx.settings.local_storage_dir / rep.pdf_storage_key
+                pdf_dest.parent.mkdir(parents=True, exist_ok=True)
+                pdf_dest.write_bytes(build_interview_pdf_bytes(rep.summary or {}, ev))
+        return RedirectResponse(url=f"/dashboard/{app_id}?msg={quote_plus('Recruiter review saved.')}", status_code=303)
+
+    @app.get("/admin/kb/{job_id}/questions", response_class=HTMLResponse)
+    def admin_kb_questions_page(request: Request, job_id: str, qset: str = ""):
+        from app.db.models import InterviewQuestion
+        from app.interview.common_bank import common_bank_summary, ensure_common_question_bank
+        from app.interview.question_bank import ensure_role_question_bank
+        req_set = qset.strip().upper()
+        active_set = req_set if req_set in {"A", "B"} else "COMMON"
+        with ctx.db.session() as s:
+            role_cfg = get_role_kb(s, job_id)
+            if active_set in {"A", "B"}:
+                plan, assessments = ensure_role_question_bank(s, job_id=job_id, question_set=active_set)
+            else:
+                plan = ensure_common_question_bank(s, job_id=job_id)
+                _, assessments = ensure_role_question_bank(s, job_id=job_id, question_set="A")
+            bank_summary = common_bank_summary(s, job_id=job_id)
+            bank_summary["coding_count"] = len(assessments)
+            qs = list(
+                s.scalars(
+                    select(InterviewQuestion)
+                    .where(InterviewQuestion.plan_id == plan.id)
+                    .order_by(InterviewQuestion.sequence.asc())
+                ).all()
+            )
+        return templates.TemplateResponse(
+            request,
+            "admin_questions.html",
+            {
+                "job_id": job_id,
+                "role_title": role_cfg.title if role_cfg else job_id,
+                "active_set": active_set,
+                "bank_summary": bank_summary,
+                "plan": plan,
+                "questions": qs,
+                "assessments": assessments,
+            },
+        )
+
+    @app.post("/admin/kb/{job_id}/questions")
+    def admin_kb_questions_add(
+        job_id: str,
+        question_text: str = Form(...),
+        bank_type: str = Form("STANDARD"),
+        difficulty: str = Form("INTERMEDIATE"),
+        competency: str = Form("general"),
+        reference_answer: str = Form(""),
+        question_set: str = Form("COMMON"),
+    ):
+        from app.interview.common_bank import add_common_question
+        from app.interview.question_bank import add_admin_question
+        req_set = question_set.strip().upper()
+        with ctx.db.session() as s:
+            if req_set in {"A", "B"}:
+                add_admin_question(
+                    s,
+                    job_id=job_id,
+                    question_text=question_text,
+                    bank_type=bank_type,
+                    difficulty=difficulty,
+                    competency=competency,
+                    question_set=req_set,
+                )
+                return RedirectResponse(url=f"/admin/kb/{job_id}/questions?qset={req_set}", status_code=303)
+            add_common_question(
+                s,
+                job_id=job_id,
+                question_text=question_text,
+                bank_type=bank_type,
+                difficulty=difficulty,
+                competency=competency,
+                reference_answer=reference_answer,
+            )
+        return RedirectResponse(url=f"/admin/kb/{job_id}/questions", status_code=303)
+
+    @app.post("/admin/kb/{job_id}/questions/regenerate")
+    def admin_kb_questions_regenerate(job_id: str, question_set: str = Form("COMMON")):
+        from app.interview.common_bank import regenerate_common_question_bank
+        from app.interview.question_bank import ensure_role_question_bank
+        req_set = question_set.strip().upper()
+        with ctx.db.session() as s:
+            if req_set in {"A", "B"}:
+                ensure_role_question_bank(s, job_id=job_id, question_set=req_set, force_regenerate=True)
+                return RedirectResponse(url=f"/admin/kb/{job_id}/questions?qset={req_set}", status_code=303)
+            regenerate_common_question_bank(s, job_id=job_id)
+        return RedirectResponse(url=f"/admin/kb/{job_id}/questions", status_code=303)
+
+    @app.post("/admin/kb/{job_id}/questions/{question_id}/toggle")
+    def admin_kb_questions_toggle(job_id: str, question_id: str):
+        from app.db.models import InterviewQuestion, InterviewQuestionPlan
+        with ctx.db.session() as s:
+            q = s.get(InterviewQuestion, question_id)
+            if q is not None:
+                q.is_active = not q.is_active
+                plan = s.get(InterviewQuestionPlan, q.plan_id)
+                if plan is not None:
+                    plan.version += 1
+        return RedirectResponse(url=f"/admin/kb/{job_id}/questions", status_code=303)
+
+    # ----------------------------------------------------------------------- Live Jitsi interview (custom meet tool)
+    from app.interview.live_routes import register_live_interview_routes
+    register_live_interview_routes(app, ctx, templates=templates, status_page=_candidate_status_page,
+                                   sign_role_cookie=_sign_role_cookie)
+
+    # ----------------------------------------------------------------------- Phase 4 (evaluation/onboarding/recovery)
+    from app.phase4_routes import register_phase4_routes
+    register_phase4_routes(app, ctx)
+
+    # ----------------------------------------------------------------------- Selection, Documents & Onboarding Workflow + Candidate Portals
+    @app.post("/dashboard/{app_id}/select")
+    def dashboard_select_candidate(app_id: str, note: str = Form(default="")):
+        from app.agents.onboarding_workflow import _dispatch_best_effort, select_candidate
+        with ctx.db.session() as s:
+            try:
+                res = select_candidate(s, ctx, app_id, actor="recruiter", note=note)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        for oid in res.get("outbox_ids") or []:
+            _dispatch_best_effort(ctx, oid)
+        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+
+    @app.post("/dashboard/{app_id}/reject")
+    def dashboard_reject_candidate(app_id: str, note: str = Form(default="")):
+        from app.agents.onboarding_workflow import _dispatch_best_effort, reject_candidate
+        with ctx.db.session() as s:
+            try:
+                res = reject_candidate(s, ctx, app_id, actor="recruiter", note=note)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        _dispatch_best_effort(ctx, res.get("outbox_id"))
+        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+
+    @app.get("/dashboard/{app_id}/onboarding/documents/{doc_key}")
+    def dashboard_view_candidate_doc(app_id: str, doc_key: str):
+        from app.agents.onboarding_workflow import get_workflow_state
+        with ctx.db.session() as s:
+            a = s.get(Application, app_id)
+            if not a:
+                raise HTTPException(status_code=404, detail="Application not found")
+            doc = (get_workflow_state(a).get("documents") or {}).get(doc_key)
+            if not doc or not doc.get("storage_key"):
+                raise HTTPException(status_code=404, detail="Document not found")
+            data = ctx.storage.get(doc["storage_key"])
+            if data is None:
+                raise HTTPException(status_code=404, detail="Document file missing in storage")
+            mime = doc.get("mime") or "application/octet-stream"
+            fname = doc.get("filename") or doc_key
+        return Response(
+            content=data,
+            media_type=mime,
+            headers={
+                "Content-Disposition": f'inline; filename="{fname}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.post("/dashboard/{app_id}/onboarding/verify-documents")
+    async def dashboard_verify_documents(request: Request, app_id: str):
+        from app.agents.onboarding_workflow import _dispatch_best_effort, verify_candidate_documents
+        form = await request.form()
+        action = str(form.get("action") or "APPROVE")
+        doc_key = str(form.get("doc_key") or "")
+        note = str(form.get("note") or "")
+        correction_docs = [str(x) for x in form.getlist("correction_docs")]
+        if action.startswith("APPROVE_ONE:"):
+            doc_key = action.split(":", 1)[1]
+            action = "APPROVE_ONE"
+        elif action.startswith("CORRECT_ONE:"):
+            correction_docs = [action.split(":", 1)[1]]
+            action = "REQUEST_CORRECTION"
+        with ctx.db.session() as s:
+            try:
+                res = verify_candidate_documents(
+                    s, ctx, app_id, action, actor="recruiter", doc_key=doc_key, correction_docs=correction_docs, note=note
+                )
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        _dispatch_best_effort(ctx, res.get("outbox_id"))
+        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+
+    @app.post("/dashboard/{app_id}/onboarding/approve-send")
+    async def dashboard_approve_send_onboarding(request: Request, app_id: str):
+        from app.agents.onboarding_workflow import _dispatch_best_effort, approve_and_send_onboarding
+        form = await request.form()
+        data = {k: str(v) for k, v in form.items()}
+        with ctx.db.session() as s:
+            try:
+                res = approve_and_send_onboarding(s, ctx, app_id, data, actor="recruiter")
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        for oid in (res.get("outbox_ids") or ([res["outbox_id"]] if res.get("outbox_id") else [])):
+            _dispatch_best_effort(ctx, oid)
+        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+
+    @app.post("/dashboard/{app_id}/onboarding/status")
+    def dashboard_update_onboarding_status(app_id: str, status: str = Form(...), note: str = Form(default="")):
+        from app.agents.onboarding_workflow import _dispatch_best_effort, update_joining_status
+        with ctx.db.session() as s:
+            try:
+                res = update_joining_status(s, ctx, app_id, status, actor="recruiter", note=note)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        for oid in (res.get("outbox_ids") or ([res["outbox_id"]] if res.get("outbox_id") else [])):
+            _dispatch_best_effort(ctx, oid)
+        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+
+    @app.post("/dashboard/{app_id}/onboarding/retry-email/{outbox_id}")
+    def dashboard_retry_onboarding_email(app_id: str, outbox_id: str):
+        from app.agents.onboarding_workflow import _dispatch_best_effort, retry_onboarding_email
+        with ctx.db.session() as s:
+            ok = retry_onboarding_email(s, app_id, outbox_id, actor="recruiter")
+        if ok:
+            _dispatch_best_effort(ctx, outbox_id)
+        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+
+    @app.get("/candidate/documents/{app_id}", response_class=HTMLResponse)
+    def candidate_documents_portal(request: Request, app_id: str, token: str = "", err: str = "", ok: str = ""):
+        from app.agents.onboarding_workflow import onboarding_view, verify_candidate_portal_token
+        if not verify_candidate_portal_token(ctx, token, app_id):
+            return HTMLResponse("<h1>403 Forbidden</h1><p>Invalid or expired document upload link.</p>", status_code=403)
+        with ctx.db.session() as s:
+            a = s.get(Application, app_id)
+            if not a:
+                raise HTTPException(status_code=404, detail="Application not found")
+            cand = s.get(Candidate, a.candidate_id) if a.candidate_id else None
+            job = s.get(JobOpening, a.job_id) if a.job_id else None
+            onb = onboarding_view(s, ctx, a)
+            return templates.TemplateResponse(
+                request,
+                "candidate_documents.html",
+                {
+                    "company_name": ctx.settings.company_name,
+                    "app_id": a.id,
+                    "token": token,
+                    "candidate_name": (cand.full_name if cand and cand.full_name else a.reply_to_addr) or "Candidate",
+                    "job_title": job.title if job else (a.job_id or "Open Role"),
+                    "doc_deadline": onb["doc_deadline"],
+                    "documents": onb["documents"],
+                    "documents_verified": onb["documents_verified"],
+                    "portal_url": onb["portal_url"],
+                    "error_msg": err,
+                    "success_msg": ok,
+                },
+            )
+
+    @app.post("/candidate/documents/{app_id}/upload", response_class=HTMLResponse)
+    async def candidate_documents_upload(
+        request: Request, app_id: str, token: str = "", doc_key: str = Form(...), file: UploadFile = File(...)
+    ):
+        from urllib.parse import quote
+        from app.agents.onboarding_workflow import upload_candidate_document, verify_candidate_portal_token
+        if not verify_candidate_portal_token(ctx, token, app_id):
+            return HTMLResponse("<h1>403 Forbidden</h1><p>Invalid or expired document upload link.</p>", status_code=403)
+        raw = await file.read()
+        try:
+            with ctx.db.session() as s:
+                upload_candidate_document(s, ctx, app_id, doc_key, file.filename or f"{doc_key}.pdf", raw)
+            return RedirectResponse(
+                url=f"/candidate/documents/{app_id}?token={quote(token)}&ok={quote('Document uploaded successfully.')}",
+                status_code=303,
+            )
+        except ValueError as e:
+            return RedirectResponse(
+                url=f"/candidate/documents/{app_id}?token={quote(token)}&err={quote(str(e))}",
+                status_code=303,
+            )
+
+    @app.post("/candidate/documents/{app_id}/submit", response_class=HTMLResponse)
+    def candidate_documents_submit(app_id: str, token: str = ""):
+        from urllib.parse import quote
+        from app.agents.onboarding_workflow import _dispatch_best_effort, submit_candidate_documents, verify_candidate_portal_token
+        if not verify_candidate_portal_token(ctx, token, app_id):
+            return HTMLResponse("<h1>403 Forbidden</h1><p>Invalid or expired document upload link.</p>", status_code=403)
+        try:
+            with ctx.db.session() as s:
+                res = submit_candidate_documents(s, ctx, app_id)
+            for oid in res.get("outbox_ids") or []:
+                _dispatch_best_effort(ctx, oid)
+            return RedirectResponse(
+                url=f"/candidate/documents/{app_id}?token={quote(token)}&ok={quote('Documents submitted for recruiter verification.')}",
+                status_code=303,
+            )
+        except ValueError as e:
+            return RedirectResponse(
+                url=f"/candidate/documents/{app_id}?token={quote(token)}&err={quote(str(e))}",
+                status_code=303,
+            )
+
+    @app.get("/candidate/status/{app_id}", response_class=HTMLResponse)
+    def candidate_status_portal(request: Request, app_id: str, token: str = ""):
+        from app.agents.onboarding_workflow import (
+            STATUS_NEXT_STEPS, onboarding_view, verify_candidate_portal_token,
+        )
+        if not verify_candidate_portal_token(ctx, token, app_id):
+            return HTMLResponse("<h1>403 Forbidden</h1><p>Invalid or expired candidate status link.</p>", status_code=403)
+        with ctx.db.session() as s:
+            a = s.get(Application, app_id)
+            if not a:
+                raise HTTPException(status_code=404, detail="Application not found")
+            cand = s.get(Candidate, a.candidate_id) if a.candidate_id else None
+            job = s.get(JobOpening, a.job_id) if a.job_id else None
+            onb = onboarding_view(s, ctx, a)
+            cur = onb["status"] or unified_status(a.state)
+            stage_defs = [
+                ("Interview", {"Selected", "Documents Pending", "Documents Submitted", "Onboarding Details", "Onboarded", "Joining Instructions Sent", "Joining Confirmed", "Joined"}),
+                ("Selected", {"Documents Pending", "Documents Submitted", "Onboarding Details", "Onboarded", "Joining Instructions Sent", "Joining Confirmed", "Joined"}),
+                ("Documents Pending", {"Documents Submitted", "Onboarding Details", "Onboarded", "Joining Instructions Sent", "Joining Confirmed", "Joined"}),
+                ("Documents & Verification", {"Onboarding Details", "Onboarded", "Joining Instructions Sent", "Joining Confirmed", "Joined"}),
+                ("Onboarded", {"Joining Instructions Sent", "Joining Confirmed", "Joined"}),
+                ("Joined", set()),
+            ]
+            stages = []
+            for label, after_set in stage_defs:
+                if label == cur or (label == "Documents & Verification" and cur == "Documents Submitted") or (label == "Onboarded" and cur in ("Joining Instructions Sent", "Joining Confirmed")):
+                    st_cls = "active"
+                elif cur in after_set:
+                    st_cls = "done"
+                else:
+                    st_cls = ""
+                stages.append({"label": label, "state": st_cls})
+            return templates.TemplateResponse(
+                request,
+                "candidate_status.html",
+                {
+                    "company_name": ctx.settings.company_name,
+                    "app_id": a.id,
+                    "candidate_name": (cand.full_name if cand and cand.full_name else a.reply_to_addr) or "Candidate",
+                    "job_title": job.title if job else (a.job_id or "Open Role"),
+                    "current_status": cur,
+                    "next_steps": STATUS_NEXT_STEPS.get(cur, onb.get("next_steps", "")),
+                    "upload_url": onb.get("upload_url", ""),
+                    "stages": stages,
+                    "history": onb["history"],
+                },
+            )
+
+    return app
+
+
+def _serve_document(ctx: AppContext, doc_id: str, *, inline: bool) -> Response:
+    with ctx.db.session() as s:
+        doc = s.get(CandidateDocument, doc_id)
+        if not doc or not doc.storage_path:
+            raise HTTPException(status_code=404, detail="Resume document not found")
+        data = ctx.storage.get(doc.storage_path)
+        filename = doc.original_filename or f"{doc.id}.{doc.detected_type}"
+        dtype = doc.detected_type
+        app_id = doc.application_id
+    emit_activity("RESUME", f"Resume {'Viewed' if inline else 'Downloaded'}: {filename}", "SUCCESS",
+                  level="INFO", app_id=app_id)
+    mime = {
+        "pdf": "application/pdf",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "doc": "application/msword",
+    }.get(dtype, "application/octet-stream")
+    disp = "inline" if inline else "attachment"
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={"Content-Disposition": f'{disp}; filename="{filename}"'},
+    )
+
+
+def _expired_scheduling_page(*, candidate_name: str = "", job_title: str = "",
+                             request_ref: str = "", expires_text: str = "") -> str:
+    import html
+    details = []
+    if candidate_name:
+        details.append(f"<div><strong>Candidate:</strong> {html.escape(candidate_name)}</div>")
+    if job_title:
+        details.append(f"<div><strong>Position:</strong> {html.escape(job_title)}</div>")
+    if request_ref:
+        details.append(f"<div><strong>Scheduling Request ID:</strong> {html.escape(request_ref)}</div>")
+    if expires_text:
+        details.append(f"<div><strong>Expired At:</strong> {html.escape(expires_text)}</div>")
+    detail_html = (
+        f'<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;'
+        f'margin-bottom:20px;font-size:0.92rem;line-height:1.65;">{"".join(details)}</div>'
+        if details else ""
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Interview Scheduling Link Expired</title></head>
+<body style="margin:0;padding:40px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f7fb;color:#182230;">
+  <div style="max-width:580px;margin:0 auto;background:#fff;border:1px solid #dce3ec;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,0.05);">
+    <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#2563eb;font-weight:700;margin-bottom:8px;">VTAB Square Recruitment</div>
+    <div style="padding:16px 18px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;margin-bottom:18px;">
+      <h2 style="margin:0 0 8px;font-size:1.25rem;">Interview Scheduling Link Expired</h2>
+      <p style="margin:0;font-size:0.95rem;line-height:1.5;">Your interview scheduling link has expired because the response was not received within 24 hours. Please contact the recruitment team to request a new interview scheduling link.</p>
+    </div>
+    {detail_html}
+    <p style="margin:0;font-size:0.85rem;color:#64748b;">If you still need to schedule your interview, please reply to the original recruitment email.</p>
+  </div>
+</body>
+</html>"""
+
+
+def _candidate_status_page(*, ok: bool, title: str, message: str) -> str:
+    import html
+    color = "#065f46" if ok else "#991b1b"
+    bg = "#ecfdf5" if ok else "#fef2f2"
+    border = "#a7f3d0" if ok else "#fecaca"
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(title)}</title></head>
+<body style="margin:0;padding:40px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f7fb;color:#182230;">
+  <div style="max-width:540px;margin:0 auto;background:#fff;border:1px solid #dce3ec;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,0.05);">
+    <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#2563eb;font-weight:700;margin-bottom:8px;">VTAB Square Recruitment</div>
+    <div style="padding:16px 18px;border-radius:8px;background:{bg};border:1px solid {border};color:{color};margin-bottom:16px;">
+      <h2 style="margin:0 0 8px;font-size:1.2rem;">{html.escape(title)}</h2>
+      <p style="margin:0;font-size:0.95rem;line-height:1.5;">{html.escape(message)}</p>
+    </div>
+    <p style="margin:0;font-size:0.85rem;color:#64748b;">You may safely close this window. Our recruitment team will reach out to you via email.</p>
+  </div>
+</body>
+</html>"""
+
+
+def _approval_html_page(*, ok: bool, title: str, message: str, app_id: str = "") -> str:
+    import html
+    color = "#065f46" if ok else "#991b1b"
+    bg = "#ecfdf5" if ok else "#fef2f2"
+    border = "#a7f3d0" if ok else "#fecaca"
+    dash_link = f"/dashboard/{html.escape(app_id)}" if app_id else "/dashboard"
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{html.escape(title)}</title>
+</head>
+<body style="margin:0;padding:40px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f7fb;color:#182230;">
+  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #dce3ec;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,0.05);">
+    <div style="padding:14px 18px;border-radius:8px;background:{bg};border:1px solid {border};color:{color};margin-bottom:20px;">
+      <h2 style="margin:0 0 6px;font-size:1.25rem;">{html.escape(title)}</h2>
+      <p style="margin:0;font-size:0.96rem;">{html.escape(message)}</p>
+    </div>
+    <a href="{dash_link}" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;font-size:0.95rem;">
+      View in Recruitment Dashboard
+    </a>
+  </div>
+</body>
+</html>"""
+
+
+_EVENT_LABELS = {
+    "APPLICATION_RECEIVED": ("Candidate Email Received", "INFO"),
+    "DOCUMENTS_EXTRACTED": ("Resume Uploaded & Processed", "SUCCESS"),
+    "DOCUMENTS_INVALID": ("Resume Validation Failed", "WARNING"),
+    "SCREENING_REPORT_CREATED": ("AI Resume Screening Completed", "SUCCESS"),
+    "KNOWLEDGE_BASE_ADDED": ("Knowledge Base Added", "SUCCESS"),
+    "KNOWLEDGE_BASE_UPDATED": ("Knowledge Base Updated", "INFO"),
+    "KNOWLEDGE_BASE_DELETED": ("Knowledge Base Deleted", "WARNING"),
+    "SHORTLIST_APPROVED": ("Candidate Approved", "SUCCESS"),
+    "REJECTION_APPROVED": ("Candidate Rejected", "WARNING"),
+    "CANDIDATE_RECORD_DELETED": ("Candidate Record Deleted", "WARNING"),
+    "INTERVIEW_SCHEDULED": ("Interview Scheduled", "INFO"),
+    "INTERVIEW_FEEDBACK_SUBMITTED": ("Interview Feedback Submitted", "INFO"),
+    "CANDIDATE_ONBOARDING_EMAIL_SENT": ("Candidate Onboarding Email Sent", "SUCCESS"),
+    "RECRUITER_SCREENING_OVERRIDE": ("Recruiter Screening Override", "INFO"),
+}
+
+
+def _format_activity_row(ev: WorkflowEvent, cand_map: dict[str, str]) -> dict[str, Any]:
+    label, status = _EVENT_LABELS.get(ev.event_type, (ev.event_type.replace("_", " ").title(), "INFO"))
+    p = ev.payload or {}
+    cand_name = p.get("candidate_name") or (cand_map.get(ev.candidate_id) if ev.candidate_id else None)
+    if ev.application_id and cand_name:
+        related = f"{cand_name} ({ev.application_id})"
+    elif ev.application_id:
+        related = ev.application_id
+    elif p.get("job_id"):
+        related = f"{p.get('title', '')} ({p.get('job_id')})".strip()
+    else:
+        related = "-"
+
+    desc_parts = [label]
+    if p.get("reason"):
+        desc_parts.append(str(p["reason"]))
+    elif p.get("title"):
+        desc_parts.append(f"Role: {p['title']}")
+    elif p.get("suggested_outcome"):
+        desc_parts.append(f"Outcome: {p['suggested_outcome']}")
+    elif ev.to_state:
+        desc_parts.append(f"State -> {ev.to_state}")
+
+    return {
+        "id": ev.id,
+        "occurred_at": ev.occurred_at,
+        "event_type": ev.event_type,
+        "action_label": label,
+        "description": " — ".join(desc_parts),
+        "related_candidate": related,
+        "actor": ev.actor or "system",
+        "status": status,
+    }

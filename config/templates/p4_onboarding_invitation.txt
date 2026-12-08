@@ -1,0 +1,32 @@
+version: p4v1
+subject: {company_name} - Onboarding invitation: {role_title} [{onboarding_ref}]
+---
+Dear {candidate_name},
+
+Thank you for taking part in the interview process for the {role_title} role at {company_name}.
+We are pleased to invite you to begin onboarding. Please note that onboarding is completed only after you accept
+this invitation and complete our formal joining process.
+
+Confirmed details:
+  Role                    : {role_title}
+  Proposed start date     : {start_date}
+  Work location           : {work_location}
+  Reporting contact       : {reporting_contact}
+{deadline_line}
+Documents we will need:
+{required_documents}
+
+Next steps:
+{onboarding_instructions}
+
+How to submit documents: {document_submission_method}
+
+Please reply to this email to let us know:
+  - "I ACCEPT" if you would like to proceed, or
+  - "I DECLINE" if you do not wish to proceed.
+If you have any questions, reply with your question or contact {contact_email}.
+
+Kind regards,
+{company_name} Talent Acquisition
+
+Reference: {onboarding_ref}

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VTAB Square Interview Evaluation</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#182230;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f7fb;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:660px;background-color:#ffffff;border:1px solid #dce3ec;border-radius:10px;overflow:hidden;">
+          <!-- Header -->
+          <tr>
+            <td style="background-color:#0f172a;padding:20px 24px;color:#ffffff;">
+              <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#94a3b8;">{{ company_name }} Recruitment</div>
+              <div style="font-size:18px;font-weight:700;margin-top:4px;">INTERVIEW EVALUATION &amp; ONBOARDING DECISION</div>
+              <div style="font-size:13px;color:#cbd5e1;margin-top:4px;">
+                Application: <strong>{{ application_ref }}</strong> &nbsp;|&nbsp; Ref: {{ decision_ref }} &nbsp;|&nbsp; Expires: {{ expires_at }} UTC
+              </div>
+            </td>
+          </tr>
+
+          <!-- Candidate & Interview Summary -->
+          <tr>
+            <td style="padding:22px 24px 10px;">
+              <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#1d4ed8;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-bottom:12px;">
+                1. Candidate &amp; Interview Details
+              </div>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="6" border="0" style="font-size:14px;border-collapse:collapse;">
+                <tr>
+                  <td width="34%" style="color:#5a6778;font-weight:600;border-bottom:1px solid #f1f5f9;">Candidate</td>
+                  <td style="color:#182230;font-weight:600;border-bottom:1px solid #f1f5f9;">{{ candidate_name }} ({{ candidate_ref }})</td>
+                </tr>
+                <tr>
+                  <td style="color:#5a6778;font-weight:600;border-bottom:1px solid #f1f5f9;">Job / Round</td>
+                  <td style="color:#182230;border-bottom:1px solid #f1f5f9;">{{ job_title }} / {{ round_name }}</td>
+                </tr>
+                <tr>
+                  <td style="color:#5a6778;font-weight:600;border-bottom:1px solid #f1f5f9;">Interview Session</td>
+                  <td style="color:#182230;border-bottom:1px solid #f1f5f9;">{{ session_ref }} &nbsp;&middot;&nbsp; {{ completed_at }}</td>
+                </tr>
+                <tr>
+                  <td style="color:#5a6778;font-weight:600;border-bottom:1px solid #f1f5f9;">Rubric</td>
+                  <td style="color:#182230;border-bottom:1px solid #f1f5f9;">{{ rubric_name }} ({{ rubric_ref }} {{ rubric_version }})</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Scores & Advisory Recommendation -->
+          <tr>
+            <td style="padding:12px 24px;">
+              <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#1d4ed8;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-bottom:12px;">
+                2. Evaluation Scores &amp; Advisory Recommendation
+              </div>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:12px;">
+                <tr>
+                  <td width="50%" style="padding-right:6px;">
+                    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;">
+                      <div style="font-size:11px;text-transform:uppercase;color:#64748b;font-weight:700;">Phase 3 Live Score</div>
+                      <div style="font-size:20px;font-weight:700;color:#0f172a;margin-top:2px;">{{ phase3_score }}</div>
+                    </div>
+                  </td>
+                  <td width="50%" style="padding-left:6px;">
+                    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;">
+                      <div style="font-size:11px;text-transform:uppercase;color:#64748b;font-weight:700;">Phase 4 Rubric Score</div>
+                      <div style="font-size:20px;font-weight:700;color:#0f172a;margin-top:2px;">{{ phase4_score }}</div>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
+                <div style="font-size:11px;text-transform:uppercase;color:#1e40af;font-weight:700;">
+                  AI Recommendation (Advisory Only &mdash; Not a Final Hiring Decision)
+                </div>
+                <div style="font-size:15px;font-weight:700;color:#1e3a8a;margin-top:4px;">{{ recommendation }}</div>
+              </div>
+
+              <div style="font-size:14px;line-height:1.55;color:#1e293b;margin-bottom:10px;">
+                <strong>Summary:</strong><br />
+                {{ summary }}
+              </div>
+
+              {% if warnings %}
+              <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 14px;font-size:13px;color:#92400e;white-space:pre-line;">
+                <strong>Missing Evidence / Warnings:</strong><br />{{ warnings }}
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+
+          <!-- Action Buttons -->
+          <tr>
+            <td style="padding:14px 24px 18px;">
+              <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#1d4ed8;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-bottom:12px;">
+                3. Action Required
+              </div>
+              <p style="margin:0 0 14px;font-size:13px;color:#475569;">
+                Review the interview evaluation and manage candidate approval, document verification, and onboarding directly in the Recruitment Dashboard. The evaluation PDF is also attached to this email.
+              </p>
+
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:12px;">
+                <tr>
+                  <td style="padding:0 10px 8px 0;">
+                    <a href="{{ dashboard_page_url }}" style="display:inline-block;background-color:#16a34a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 20px;border-radius:6px;">
+                      Review &amp; Complete Onboarding
+                    </a>
+                  </td>
+                  <td style="padding:0 8px 8px 0;">
+                    <a href="{{ dashboard_url }}" style="display:inline-block;background-color:#1d4ed8;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 18px;border-radius:6px;">
+                      View Private Evaluation PDF
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Footer / Email Reply Option -->
+          <tr>
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 24px;font-size:12px;color:#64748b;line-height:1.5;">
+              <div><strong>Prefer replying by email?</strong> Keep the token line below and include one <code>DECISION: APPROVE_ONBOARDING | DECLINE_ONBOARDING | REQUEST_REVIEW | REQUEST_CLARIFICATION</code> line (plus <code>START_DATE</code>, <code>WORK_LOCATION</code>, etc. for approval).</div>
+              <div style="margin-top:6px;font-family:monospace;color:#334155;word-break:break-all;">EVAL-DECISION-TOKEN: {{ email_token }}</div>
+              <div style="margin-top:8px;">No onboarding email is sent to the candidate until an authorized reviewer explicitly approves it.</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

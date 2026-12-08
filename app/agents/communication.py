@@ -1,0 +1,449 @@
+"""Communication Agent: approved templates -> durable outbox -> provider, with retry-safe delivery.
+
+Nothing is ever sent directly. Every outgoing message is first written to `email_outbox`
+inside the same DB transaction as the state change that caused it (transactional outbox).
+"""
+from __future__ import annotations
+
+import re
+import string
+from datetime import timedelta
+from email.utils import make_msgid
+from functools import lru_cache
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from app.config import Mode
+from app.context import AppContext
+from app.db.models import Application, ConversationContext, EmailMessage, EmailOutbox, new_id, utcnow
+from app.domain.schemas import OutgoingEmail
+from app.domain.states import AppState
+from app.integrations.mail_base import MailAuthError, MailPermanentError
+from app.logging_setup import correlation_id_var, emit_activity, get_logger, log_context
+from app.services.events_bus import publish_status
+from app.services.settings_store import OUTBOUND_PAUSED, get_setting
+from app.services.workflow import audit, backoff_seconds, record_event, transition
+
+log = get_logger("communication")
+
+CANDIDATE_CATEGORIES = {"CANDIDATE_OUTCOME", "CANDIDATE_INFO", "CANDIDATE_REQUEST", "CANDIDATE_SCHEDULING",
+                        "CANDIDATE_ONBOARDING"}
+
+# Phase 2: other modules register follow-up actions that run in the SAME transaction that marks an
+# outbox row SENT (e.g. "interview confirmation delivered" -> INTERVIEW_SCHEDULED).
+ON_SENT_HOOKS: dict = {}
+# Phase 4: send-time re-validation keyed by on_sent_action prefix -> fn(s, ctx, row) returning a block reason or None
+# (e.g. onboarding approval revoked / candidate already responded before the reminder left the outbox).
+PRE_SEND_HOOKS: dict = {}
+# Dead-lettered emails of these categories are escalated by the Recovery Agent (not by operator_alert).
+RECOVERY_OWNED_CATEGORIES = ("ALERT", "INCIDENT", "EVALUATION", "CANDIDATE_ONBOARDING")
+# Phase 4: called (same transaction) whenever an outbox row becomes DEAD -> fn(s, ctx, row, permanent: bool).
+ON_DEAD_HOOKS: list = []
+
+
+def _run_dead_hooks(s, ctx, row, permanent: bool) -> None:
+    for fn in ON_DEAD_HOOKS:
+        try:
+            fn(s, ctx, row, permanent)
+        except Exception as e:  # a hook must never break delivery bookkeeping
+            log.warning("on-dead hook %s failed: %s", getattr(fn, "__name__", fn), e)
+
+
+class TemplateError(Exception):
+    pass
+
+
+@lru_cache(maxsize=64)
+def _load_template(templates_dir: str, key: str) -> tuple[str, str, str]:
+    raw = (Path(templates_dir) / f"{key}.txt").read_text(encoding="utf-8")
+    head, sep, body = raw.partition("\n---\n")
+    if not sep:
+        raise TemplateError(f"template {key} missing '---' separator")
+    meta = dict(line.split(":", 1) for line in head.splitlines() if ":" in line)
+    return meta["version"].strip(), meta["subject"].strip(), body.strip() + "\n"
+
+
+def render(templates_dir: Path, key: str, variables: dict) -> tuple[str, str, str]:
+    version, subject, body = _load_template(str(templates_dir), key)
+    needed = {f for _, f, _, _ in string.Formatter().parse(subject + body) if f}
+    missing = needed - set(variables)
+    if missing:
+        raise TemplateError(f"template {key} missing variables: {sorted(missing)}")
+    safe = {k: str(v) for k, v in variables.items()}
+    subj = re.sub(r"[\r\n]+", " ", subject.format(**safe))[:250]
+    return version, subj, body.format(**safe)
+
+
+def render_html(templates_dir: Path, key: str, variables: dict) -> str:
+    html_file = Path(templates_dir) / f"{key}.html"
+    if not html_file.exists():
+        return ""
+    env = Environment(
+        loader=FileSystemLoader(str(templates_dir)),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+    return env.get_template(f"{key}.html").render(**variables)
+
+
+def safe_name(name: str | None) -> str:
+    if not name:
+        return "Candidate"
+    clean = re.sub(r"[^A-Za-z .'\-]", "", name).strip()
+    return clean[:80] or "Candidate"
+
+
+def thread_info(s: Session, application_id: str | None, fallback_email: EmailMessage | None = None):
+    """Reply in the candidate's latest inbound thread to keep Gmail threading intact."""
+    em = fallback_email
+    if application_id:
+        em = s.scalar(select(EmailMessage).where(EmailMessage.application_id == application_id,
+                                                 EmailMessage.direction == "IN")
+                      .order_by(EmailMessage.received_at.desc(), EmailMessage.id.desc())) or fallback_email
+    if not em:
+        return None, "", ""
+    refs = (em.references + " " + em.rfc822_message_id).strip()
+    return em.thread_id, em.rfc822_message_id, refs[-1900:]
+
+
+def enqueue_email(
+    s: Session,
+    ctx: AppContext,
+    *,
+    template_key: str,
+    to_addr: str,
+    variables: dict,
+    idempotency_key: str,
+    category: str,
+    application: Application | None = None,
+    reply_to: EmailMessage | None = None,
+    use_application_thread: bool = True,
+    on_sent_action: str | None = None,
+    approval_request_id: str | None = None,
+    scheduling_request_id: str | None = None,
+    attachments: list[dict] | None = None,
+    subject_override: str | None = None,
+    body_override: str | None = None,
+) -> EmailOutbox | None:
+    existing = s.scalar(select(EmailOutbox).where(EmailOutbox.idempotency_key == idempotency_key))
+    if existing:
+        log.info("Outbox: '%s' already queued (%s) - not duplicated", idempotency_key, existing.status)
+        return existing
+    to_addr = to_addr.strip().lower()
+    st = ctx.settings
+    # ---- deterministic recipient validation
+    if category in CANDIDATE_CATEGORIES and application is not None and to_addr != application.reply_to_addr:
+        raise ValueError(f"recipient {to_addr} does not match application {application.id} contact address")
+    if category == "APPROVAL" and to_addr not in st.approver_allowlist:
+        raise ValueError(f"approval email recipient {to_addr} is not in APPROVER_ALLOWLIST")
+    if category == "EVALUATION" and (to_addr not in st.evaluation_admins or to_addr not in st.approver_allowlist):
+        raise ValueError(f"evaluation email recipient {to_addr} is not an authorized evaluation admin")
+    if category == "INCIDENT" and to_addr not in st.recovery_recipients:
+        raise ValueError(f"incident alert recipient {to_addr} is not a configured recovery alert recipient")
+    if category == "SCHEDULING_ADMIN" and to_addr not in st.scheduling_admins:
+        raise ValueError(f"scheduling admin email recipient {to_addr} is not an authorized scheduling admin")
+    allow_self_scheduling_mail = (
+        to_addr in st.scheduling_admins
+        and (
+            (template_key == "sched_admin_availability" and category == "SCHEDULING_ADMIN")
+            or (
+                template_key in {
+                    "sched_interviewer_confirmation",
+                    "sched_interviewer_confirmation_live",
+                    "sched_interview_reminder",
+                    "sched_interview_reminder_live",
+                    "live_evaluation_report",
+                }
+                and category == "INTERVIEWER"
+            )
+        )
+    )
+    allow_self_admin_mail = (
+        (category == "EVALUATION" and to_addr in st.evaluation_admins and to_addr in st.approver_allowlist)
+        or (category == "INCIDENT" and to_addr in st.recovery_recipients)
+        or (category == "APPROVAL" and to_addr in st.approver_allowlist)
+        or (category == "OPERATOR_ALERT" and to_addr in (st.recovery_recipients or [st.operator_alert_email]))
+    )
+    if to_addr == st.mailbox and not (allow_self_scheduling_mail or allow_self_admin_mail):
+        log.warning("Refusing to email the recruitment mailbox itself (%s)", template_key)
+        return None
+    if category == "CANDIDATE_INFO":
+        since = utcnow() - timedelta(days=1)
+        n = s.scalar(select(func.count()).select_from(EmailOutbox).where(
+            EmailOutbox.to_addr == to_addr, EmailOutbox.category == "CANDIDATE_INFO",
+            EmailOutbox.created_at >= since))
+        if n >= st.auto_reply_limit_per_day:
+            log.warning("Auto-reply limit reached for %s (%d/day) - '%s' not sent", to_addr, n, template_key)
+            audit(s, "communication", "auto_reply_rate_limited", "SKIPPED",
+                  application_id=application.id if application else None, detail={"template": template_key})
+            return None
+
+    variables = {"company_name": st.company_name, **variables}
+    if subject_override is not None and body_override is not None:
+        version, subject, body, body_html = "v1", subject_override, body_override, ""
+    else:
+        version, subject, body = render(st.templates_dir, template_key, variables)
+        body_html = render_html(st.templates_dir, template_key, variables)
+    thread_id, in_reply_to, refs = (None, "", "")
+    if reply_to is not None and not use_application_thread:
+        thread_id, in_reply_to, refs = thread_info(s, None, reply_to)
+    elif application is not None and category in CANDIDATE_CATEGORIES:
+        thread_id, in_reply_to, refs = thread_info(s, application.id, reply_to)
+    elif reply_to is not None:
+        thread_id, in_reply_to, refs = thread_info(s, None, reply_to)
+
+    domain = st.mailbox.split("@")[-1]
+    row = EmailOutbox(
+        id=new_id("OUT"), idempotency_key=idempotency_key, category=category, template_key=template_key,
+        template_version=version, application_id=application.id if application else None, to_addr=to_addr,
+        subject=subject, body_text=body, body_html=body_html, thread_id=thread_id, in_reply_to=in_reply_to, references=refs,
+        rfc822_message_id=make_msgid(domain=domain), max_attempts=st.outbox_max_attempts,
+        on_sent_action=on_sent_action, approval_request_id=approval_request_id,
+        scheduling_request_id=scheduling_request_id,
+        attachment_paths=list(attachments) if attachments else None,
+        correlation_id=correlation_id_var.get() if correlation_id_var.get() != "-" else "",
+    )
+    s.add(row)
+    s.flush()
+    emit_activity("EMAIL", f"Outbox Queued: '{template_key}' -> {to_addr}", "QUEUED",
+                  level="INFO", app_id=application.id if application else "-")
+    return row
+
+
+def operator_alert(s: Session, ctx: AppContext, title: str, body: str, key: str) -> None:
+    log.error("OPERATOR ALERT: %s - %s", title, body.replace("\n", " ")[:300])
+    audit(s, "operator", "alert", "ERROR", detail={"title": title})
+    if ctx.settings.operator_alert_email:
+        enqueue_email(s, ctx, template_key="operator_alert", to_addr=ctx.settings.operator_alert_email,
+                      variables={"title": title, "body": body}, idempotency_key=f"alert:{key}", category="ALERT")
+
+
+# ---------------------------------------------------------------------------- dispatcher
+def outbound_blocked_reason(s: Session, ctx: AppContext) -> str | None:
+    if not ctx.settings.outbound_email_enabled:
+        return "OUTBOUND_EMAIL_ENABLED=false (global kill switch)"
+    if get_setting(s, OUTBOUND_PAUSED, False):
+        return "outbound paused by operator (python run.py --resume-outbound to resume)"
+    if not ctx.mail_auth_ok:
+        return "mail provider authentication required"
+    return None
+
+
+def recover_stale_sending(ctx: AppContext, older_than_minutes: int = 5) -> None:
+    """After a crash between 'send' and 'mark sent': ask the provider whether it actually left."""
+    cutoff = utcnow() - timedelta(minutes=older_than_minutes)
+    with ctx.db.session() as s:
+        stale = s.scalars(select(EmailOutbox).where(EmailOutbox.status == "SENDING",
+                                                    EmailOutbox.sending_started_at < cutoff)).all()
+        ids = [r.id for r in stale]
+    for oid in ids:
+        try:
+            sent = ctx.mail.was_sent(ctx_rfc(ctx, oid))
+        except Exception as e:
+            log.warning("Could not verify stale outbox %s yet: %s", oid, e)
+            continue
+        with ctx.db.session() as s:
+            row = s.get(EmailOutbox, oid)
+            if sent:
+                log.warning("Outbox %s was already delivered before a restart - marking SENT (no resend)", oid)
+                _mark_sent(s, ctx, row, provider_message_id=row.provider_message_id or "recovered", thread_id=None)
+            else:
+                row.status = "PENDING"
+                row.next_attempt_at = utcnow()
+                log.warning("Outbox %s was not delivered before restart - re-queued", oid)
+
+
+def ctx_rfc(ctx: AppContext, oid: str) -> str:
+    with ctx.db.session() as s:
+        return s.get(EmailOutbox, oid).rfc822_message_id
+
+
+def dispatch_outbox(ctx: AppContext, limit: int = 20) -> int:
+    with ctx.db.session() as s:
+        reason = outbound_blocked_reason(s, ctx)
+        if reason:
+            if ctx.flags.get("outbound_block_logged") != reason:
+                pending = s.scalar(select(func.count()).select_from(EmailOutbox).where(EmailOutbox.status == "PENDING"))
+                log.warning("Outbound email held: %s (%d pending)", reason, pending)
+                ctx.flags["outbound_block_logged"] = reason
+            return 0
+        ctx.flags.pop("outbound_block_logged", None)
+        due = s.scalars(select(EmailOutbox.id).where(EmailOutbox.status == "PENDING",
+                                                     EmailOutbox.next_attempt_at <= utcnow())
+                        .order_by(EmailOutbox.created_at).limit(limit)).all()
+    sent = 0
+    for oid in due:
+        if _dispatch_one(ctx, oid):
+            sent += 1
+        if not ctx.mail_auth_ok:
+            break
+    return sent
+
+
+def _dispatch_one(ctx: AppContext, oid: str) -> bool:
+    st = ctx.settings
+    with ctx.db.session() as s:
+        claimed = s.execute(update(EmailOutbox).where(EmailOutbox.id == oid, EmailOutbox.status == "PENDING")
+                            .values(status="SENDING", sending_started_at=utcnow(),
+                                    attempts=EmailOutbox.attempts + 1)).rowcount
+        if claimed != 1:
+            return False
+        row = s.get(EmailOutbox, oid)
+        app = s.get(Application, row.application_id) if row.application_id else None
+        with log_context(correlation_id=row.correlation_id or None, application_id=row.application_id):
+            # Re-validate at send time: state may have changed since queuing.
+            block = None
+            if row.category in CANDIDATE_CATEGORIES and app is not None:
+                if row.to_addr != app.reply_to_addr:
+                    block = "recipient no longer matches application record"
+                elif app.state == AppState.WITHDRAWN.value and row.template_key != "withdrawal_ack":
+                    block = "application withdrawn before sending"
+            if row.on_sent_action == "MARK_SHORTLIST_SENT" and app and app.state != AppState.SHORTLIST_APPROVED.value:
+                block = block or f"application state is {app.state}, expected SHORTLIST_APPROVED"
+            if row.on_sent_action == "MARK_REJECTION_SENT" and app and app.state != AppState.REJECTION_APPROVED.value:
+                block = block or f"application state is {app.state}, expected REJECTION_APPROVED"
+            hook = PRE_SEND_HOOKS.get((row.on_sent_action or "").split(":", 1)[0])
+            if not block and hook is not None:
+                block = hook(s, ctx, row)
+            if block:
+                row.status = "CANCELLED"
+                row.last_error = block
+                log.warning("Outbox %s cancelled: %s", oid, block)
+                audit(s, "communication", "send_cancelled", "SKIPPED", application_id=row.application_id,
+                      detail={"outbox_id": oid, "reason": block})
+                return False
+            if (
+                st.mode == Mode.TEST
+                and st.test_recipient_allowlist
+                and "*" not in st.test_recipient_allowlist
+                and row.to_addr not in st.test_recipient_allowlist
+            ):
+                row.status = "BLOCKED"
+                row.last_error = "TEST mode: recipient not in TEST_RECIPIENT_ALLOWLIST"
+                emit_activity("EMAIL", f"Outbox Blocked ({row.template_key} -> {row.to_addr})", "BLOCKED",
+                              level="WARNING", app_id=row.application_id or "-")
+                return False
+            from pathlib import Path
+            from app.domain.schemas import RawAttachment
+            raw_atts: list[RawAttachment] = []
+            for item in (row.attachment_paths or []):
+                p = Path(item.get("path", ""))
+                if not p.is_absolute():
+                    p = st.local_storage_dir / p
+                data = p.read_bytes() if p.exists() else None
+                if data is None and item.get("storage_key"):
+                    data = ctx.storage.get(item["storage_key"])  # private object storage (e.g. Supabase)
+                if data is not None:
+                    raw_atts.append(RawAttachment(
+                        filename=item.get("filename") or p.name,
+                        declared_mime=item.get("mime") or "application/pdf",
+                        data=data,
+                    ))
+            out = OutgoingEmail(to_addr=row.to_addr, subject=row.subject, body_text=row.body_text,
+                                body_html=row.body_html or "",
+                                rfc822_message_id=row.rfc822_message_id, thread_id=row.thread_id,
+                                in_reply_to=row.in_reply_to, references=row.references, outbox_id=row.id,
+                                attachments=raw_atts)
+    # ---- provider call happens OUTSIDE the DB transaction
+    with log_context(correlation_id=out.outbox_id, application_id=row.application_id):
+        try:
+            result = ctx.mail.send(out)
+        except MailAuthError as e:
+            ctx.mail_auth_ok = False
+            with ctx.db.session() as s:
+                r = s.get(EmailOutbox, oid)
+                r.status, r.attempts, r.last_error = "PENDING", max(0, r.attempts - 1), f"auth: {e}"
+            log.error("Send paused - mail authentication required: %s", e)
+            return False
+        except MailPermanentError as e:
+            with ctx.db.session() as s:
+                r = s.get(EmailOutbox, oid)
+                r.status, r.last_error = "DEAD", f"permanent: {e}"[:1000]
+                record_event(s, "EMAIL_DELIVERY_FAILED", application_id=r.application_id,
+                             payload={"outbox_id": oid, "template": r.template_key, "permanent": True})
+                _run_dead_hooks(s, ctx, r, True)
+                if r.category not in RECOVERY_OWNED_CATEGORIES:  # Phase 4: the Recovery Agent escalates these
+                    operator_alert(s, ctx, f"Email rejected by provider ({r.template_key})",
+                                   f"Outbox {oid}: {e}", key=f"dead:{oid}")
+            emit_activity("EMAIL", f"Email rejected permanently ({r.template_key}): {str(e)[:80]}", "FAILED",
+                          level="ERROR", app_id=r.application_id or "-")
+            return False
+        except Exception as e:
+            with ctx.db.session() as s:
+                r = s.get(EmailOutbox, oid)
+                r.last_error = f"{type(e).__name__}: {e}"[:1000]
+                if r.attempts >= r.max_attempts:
+                    r.status = "DEAD"
+                    record_event(s, "EMAIL_DELIVERY_FAILED", application_id=r.application_id,
+                                 payload={"outbox_id": oid, "template": r.template_key, "attempts": r.attempts})
+                    _run_dead_hooks(s, ctx, r, False)
+                    if r.category not in RECOVERY_OWNED_CATEGORIES:  # Phase 4: the Recovery Agent escalates these
+                        operator_alert(s, ctx, f"Email delivery failed permanently ({r.template_key})",
+                                       f"Outbox {oid} to application {r.application_id} failed {r.attempts} times: "
+                                       f"{r.last_error}", key=f"dead:{oid}")
+                    emit_activity("EMAIL", f"Email Failed Permanently ({r.template_key}): {r.last_error[:80]}", "FAILED",
+                                  level="ERROR", app_id=r.application_id or "-")
+                else:
+                    delay = backoff_seconds(r.attempts, base=30)
+                    r.status = "PENDING"
+                    r.next_attempt_at = utcnow() + timedelta(seconds=delay)
+                    emit_activity("EMAIL", f"Email Send Failed (retry {r.attempts}/{r.max_attempts})", "FAILED",
+                                  level="WARNING", app_id=r.application_id or "-")
+            return False
+        with ctx.db.session() as s:
+            r = s.get(EmailOutbox, oid)
+            _mark_sent(s, ctx, r, provider_message_id=result.provider_message_id, thread_id=result.thread_id)
+        return True
+
+
+def _mark_sent(s: Session, ctx: AppContext, r: EmailOutbox, provider_message_id: str, thread_id: str | None) -> None:
+    if r.status == "SENT":
+        return
+    r.status = "SENT"
+    r.sent_at = utcnow()
+    r.provider_message_id = provider_message_id
+    thread = thread_id or r.thread_id
+    em = EmailMessage(direction="OUT", provider_message_id=f"out:{provider_message_id}:{r.id}",
+                      rfc822_message_id=r.rfc822_message_id, thread_id=thread, in_reply_to=r.in_reply_to,
+                      references=r.references, from_addr=ctx.settings.mailbox, to_addrs=[r.to_addr],
+                      subject=r.subject, body_text=r.body_text, processing_status="SENT",
+                      application_id=r.application_id, approval_request_id=r.approval_request_id,
+                      correlation_id=r.correlation_id)
+    s.add(em)
+    s.flush()
+    if r.application_id:
+        conv = s.scalar(select(ConversationContext).where(ConversationContext.application_id == r.application_id))
+        if conv:
+            conv.last_outbound_email_id = em.id
+            conv.summary = (conv.summary or []) + [f"{utcnow():%Y-%m-%d %H:%M} OUT {r.template_key}"]
+    log.info("Email SENT: '%s' to %s (%s)", r.template_key, r.to_addr, r.id)
+    audit(s, "communication", f"sent:{r.template_key}", application_id=r.application_id, detail={"outbox_id": r.id})
+    app = s.get(Application, r.application_id) if r.application_id else None
+    if r.on_sent_action == "MARK_SHORTLIST_SENT" and app:
+        transition(s, app, AppState.SHORTLISTED_AWAITING_SCHEDULING, reason="shortlist email delivered",
+                   event_type="CANDIDATE_SHORTLIST_EMAIL_SENT", payload={"outbox_id": r.id})
+        emit_activity("EMAIL", f"Shortlist Email Sent -> {r.to_addr}", "SENT",
+                      level="SUCCESS", app_id=app.id)
+        publish_status(stage="Shortlist Email Sent", message=f"Shortlist email delivered to {r.to_addr}",
+                       level="SUCCESS", application_id=app.id, status="Shortlist Email Sent")
+        if "AFTER_SHORTLIST" in ON_SENT_HOOKS:  # Phase 2: start the Scheduling Agent
+            ON_SENT_HOOKS["AFTER_SHORTLIST"](s, ctx, app)
+    elif r.on_sent_action == "MARK_REJECTION_SENT" and app:
+        transition(s, app, AppState.REJECTED, reason="not-proceeding email delivered",
+                   event_type="CANDIDATE_REJECTION_EMAIL_SENT", payload={"outbox_id": r.id})
+        emit_activity("EMAIL", f"Candidate Rejection Email Sent -> {r.to_addr}", "SENT",
+                      level="SUCCESS", app_id=app.id)
+        publish_status(stage="Candidate Rejection Email Sent", message=f"Rejection email delivered to {r.to_addr}",
+                       level="SUCCESS", application_id=app.id, status="Rejected")
+    elif r.on_sent_action == "MARK_APPROVAL_SENT":
+        record_event(s, "APPROVAL_REQUEST_EMAIL_SENT", application=app,
+                     payload={"approval_request_id": r.approval_request_id, "reviewer": r.to_addr})
+        emit_activity("APPROVAL", f"Approver Email Sent -> {r.to_addr}", "SENT",
+                      level="INFO", app_id=r.application_id or "-")
+        publish_status(stage="Approver Email Sent", message=f"Approval request sent to {r.to_addr}",
+                       level="INFO", application_id=r.application_id, status="Pending Approval")
+    elif r.on_sent_action and r.on_sent_action.split(":", 1)[0] in ON_SENT_HOOKS:
+        ON_SENT_HOOKS[r.on_sent_action.split(":", 1)[0]](s, ctx, r)

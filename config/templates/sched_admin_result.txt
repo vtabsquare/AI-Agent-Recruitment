@@ -1,0 +1,8 @@
+version: sched-v1
+subject: Re: [VTAB Scheduling] {candidate_name} - {job_title}: {result}
+---
+Application {application_ref} ({candidate_name}, {job_title}) - request {request_ref}
+
+Result: {result}
+
+{detail}

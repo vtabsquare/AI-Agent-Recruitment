@@ -1,0 +1,15 @@
+version: v1-draft
+subject: Action needed: we could not open your resume - {company_name}
+---
+Dear {candidate_name},
+
+Thank you for your application to {company_name}. Unfortunately we could not process the document(s) you sent:
+
+{problems}
+
+Please reply to this email with your resume as a PDF, DOC or DOCX file (maximum {max_mb} MB, not password-protected).
+
+Reference: {application_ref}
+
+Kind regards,
+{company_name} Recruitment Team

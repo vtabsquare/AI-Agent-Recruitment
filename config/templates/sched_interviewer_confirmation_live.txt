@@ -1,0 +1,14 @@
+version: sched-live-v1
+subject: [VTAB Interview] {confirm_word}: {candidate_name} - {job_title} - {when_short}
+---
+Interview {confirm_word}.
+
+Candidate   : {candidate_name} ({application_ref})
+Role        : {job_title}
+Round       : {round_name} ({interview_type}, {duration} minutes)
+Date & time : {when}
+Recruiter link: {meet_url}
+              (opens Recruiter Screen 1 - live video, question launch & AI scoring - and Recruiter Screen 2 - question checklist & audit trail. Do not forward: it carries moderator rights.)
+Interviewers: {interviewers}
+
+A calendar invitation has been sent to you. Interview reference: {interview_ref}
