@@ -610,6 +610,10 @@ def create_app(
     def root() -> RedirectResponse:
         return RedirectResponse(url="/dashboard", status_code=302)
 
+    @app.head("/")
+    def root_head() -> Response:
+        return Response(status_code=200)
+
     @app.post("/emails/poll")
     def poll_emails_now() -> RedirectResponse:
         orch.run_until_idle()

@@ -59,17 +59,27 @@ class GmailProvider(MailProvider):
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
 
+        from pathlib import Path
         tf = self.settings.gmail_token_file
-        if not tf.exists():
+        cache_tf = Path("var/oauth_cache") / tf.name
+        read_tf = cache_tf if cache_tf.exists() else tf
+        if not read_tf.exists():
             raise MailAuthError(f"No Gmail token at {tf}. Run: python run.py --auth")
-        creds = Credentials.from_authorized_user_file(str(tf), SCOPES)
+        creds = Credentials.from_authorized_user_file(str(read_tf), SCOPES)
         if not creds.valid:
             if creds.expired and creds.refresh_token:
                 try:
                     creds.refresh(Request())
                 except RefreshError as e:
                     raise MailAuthError(f"Gmail OAuth refresh failed ({e}). Run: python run.py --auth") from e
-                tf.write_text(creds.to_json(), encoding="utf-8")
+                try:
+                    tf.write_text(creds.to_json(), encoding="utf-8")
+                except OSError:
+                    try:
+                        cache_tf.parent.mkdir(parents=True, exist_ok=True)
+                        cache_tf.write_text(creds.to_json(), encoding="utf-8")
+                    except OSError:
+                        pass
             else:
                 raise MailAuthError("Gmail credentials invalid. Run: python run.py --auth")
         svc = build("gmail", "v1", credentials=creds, cache_discovery=False)

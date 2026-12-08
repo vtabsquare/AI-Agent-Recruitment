@@ -306,7 +306,15 @@ def _refresh_google_token(ctx: AppContext) -> bool:
     if not creds.refresh_token:
         return False
     creds.refresh(Request())
-    path.write_text(creds.to_json(), encoding="utf-8")
+    try:
+        path.write_text(creds.to_json(), encoding="utf-8")
+    except OSError:
+        try:
+            cache_tf = Path("var/oauth_cache") / path.name
+            cache_tf.parent.mkdir(parents=True, exist_ok=True)
+            cache_tf.write_text(creds.to_json(), encoding="utf-8")
+        except OSError:
+            pass
     return True
 
 
