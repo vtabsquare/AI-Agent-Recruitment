@@ -186,10 +186,9 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     assert "2027-01-15" in rec_onb_mails[0].body_text and app.id in rec_onb_mails[0].body_text
 
     # 7. Further joining status updates sync dashboard, emails, and Candidate Status Portal
-    for st in ("Joining Instructions Sent", "Joining Confirmed", "Joined"):
-        r_upd = c.post(f"/dashboard/{app.id}/onboarding/status", data={"status": st, "note": f"Stage: {st}"}, follow_redirects=False)
-        assert r_upd.status_code == 303
-    assert len(h.outbox("candidate_onboarding_status")) == 3
+    r_upd = c.post(f"/dashboard/{app.id}/onboarding/status", data={"status": "Joined", "note": "Stage: Joined"}, follow_redirects=False)
+    assert r_upd.status_code == 303
+    assert len(h.outbox("candidate_onboarding_status")) == 1
 
     rec_all_mails = h.outbox("recruiter_status_notification")
     assert len(rec_all_mails) == 2 and rec_all_mails[-1].status == "SENT"

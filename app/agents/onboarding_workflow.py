@@ -40,8 +40,6 @@ MAX_DOC_BYTES = 10 * 1024 * 1024  # 10 MB
 
 JOINING_STATUSES: tuple[str, ...] = (
     "Onboarded",
-    "Joining Instructions Sent",
-    "Joining Confirmed",
     "Joined",
 )
 
