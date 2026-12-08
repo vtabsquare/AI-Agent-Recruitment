@@ -553,7 +553,15 @@ def run_gemini_evaluation(s: Session, ctx: AppContext, run: EvaluationRun, ev: d
         obj = llm.generate_structured(PROMPT_NAME, content, EvaluationOutput,
                                       model=st.gemini_evaluation_model or None, max_attempts=1)
         if obj is None:
-            if getattr(llm, "last_error", None) == "unavailable":
+            err_kind = getattr(llm, "last_error", None)
+            if err_kind == "geo_blocked":
+                run.model_provider, run.model_name = "deterministic-geo-fallback", "deterministic-rubric-v1"
+                out, errs = validate_evaluation_output(ev, rubric, deterministic_evaluation(ev, rubric))
+                if out:
+                    out["recommendation"] = "REVIEW_REQUIRED"
+                    out["human_decision_required"] = True
+                return (out if not errs else None), errs
+            if err_kind == "unavailable":
                 raise GeminiUnavailable("Gemini service unavailable")
             errors.append(f"attempt {attempt}: malformed or schema-invalid output")
             continue

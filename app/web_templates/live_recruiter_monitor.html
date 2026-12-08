@@ -201,7 +201,10 @@
         box.insertAdjacentHTML("afterbegin", auditHtml(d, true));
       }
       $("auditCount").textContent = `${state.audit.length} events`;
-    } else if (type === "MEETING_STATUS_CHANGED") { state.meeting_status = d.status; renderHeader(); }
+    } else if (type === "MEETING_STATUS_CHANGED") {
+      state.meeting_status = d.status; renderHeader();
+      if (d.status === "LIVE_ENDED") closeScreen2();
+    }
     else if (type === "QUESTION_LAUNCHED") {
       state.active_question = d; if (q && q.live_status === "PENDING") q.live_status = "LAUNCHED";
       if (state.meeting_status === "SCHEDULED") state.meeting_status = "LIVE";
@@ -218,10 +221,18 @@
       $("alertBanner").textContent = `⚠ Candidate ${d.event_type.replace("_", " ").toLowerCase()} (${d.violation_count}/${d.limit})${bad ? " – VIOLATION flagged" : ""}`;
     } else if (type === "REPORT_READY") { state.report = d; renderReport(); }
   }
-  async function rehydrate() { try { state = await L.api("/state"); render(); } catch (e) {} }
+  function closeScreen2() {
+    const target = state.application_id ? `/dashboard/${encodeURIComponent(state.application_id)}` : "/dashboard";
+    setTimeout(() => {
+      try { window.close(); } catch (e) {}
+      window.location.href = target;
+    }, 600);
+  }
+  async function rehydrate() { try { state = await L.api("/state"); render(); if (state.meeting_status === "LIVE_ENDED") closeScreen2(); } catch (e) {} }
 
   render();
-  L.connect(onEvent, rehydrate);
+  if (state.meeting_status === "LIVE_ENDED") { closeScreen2(); }
+  else { L.connect(onEvent, rehydrate); }
 })();
 </script>
 </body>

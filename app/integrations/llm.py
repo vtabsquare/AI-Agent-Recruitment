@@ -128,8 +128,13 @@ class GeminiLLM(LLMClient):
                 log.warning("Gemini %s returned invalid structured output (attempt %d): %s", prompt_name, attempt,
                             str(e)[:200])
             except Exception as e:  # network/quota/etc - never fatal
+                msg = str(e)
+                if "failed_precondition" in msg.lower() or "user location is not supported" in msg.lower():
+                    self.last_error = "geo_blocked"
+                    log.warning("Gemini %s blocked in current region (%s); using fallback", prompt_name, msg[:160])
+                    return None
                 self.last_error = "unavailable"
-                log.warning("Gemini %s call failed (attempt %d): %s", prompt_name, attempt, str(e)[:200])
+                log.warning("Gemini %s call failed (attempt %d): %s", prompt_name, attempt, msg[:200])
                 time.sleep(1.5 * attempt)
         return None
 

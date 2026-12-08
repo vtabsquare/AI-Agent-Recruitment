@@ -481,6 +481,7 @@ class LiveInterviewService:
             active_d["submitted_language"] = getattr(a, "submitted_language", None) if a is not None else None
         base: dict[str, Any] = {
             "session_id": sess.id,
+            "application_id": sess.application_id,
             "role": role,
             "meeting_status": sess.meeting_status or SCHEDULED,
             "candidate_name": (cand.full_name if cand else "") or "Candidate",
@@ -498,6 +499,14 @@ class LiveInterviewService:
             "total_questions": total,
         }
         if role != "recruiter":
+            completion_url = ""
+            if app is not None:
+                try:
+                    from app.agents.onboarding_workflow import candidate_portal_token
+                    completion_url = f"/candidate/status/{app.id}?token={candidate_portal_token(self.ctx, app)}"
+                except Exception:
+                    completion_url = ""
+            base["completion_url"] = completion_url
             return base
         base["questions"] = []
         for r in rows:
@@ -866,7 +875,9 @@ class LiveInterviewService:
         sess.completed_at = sess.completed_at or now
         self._audit(s, sess, "MEETING_ENDED", actor=actor, actor_role="AI_SYSTEM" if actor == "proctoring" else "RECRUITER",
                     details={"status": LIVE_ENDED, "reason": reason})
-        self._emit("MEETING_STATUS_CHANGED", {"status": LIVE_ENDED, "timestamp": _iso(now), "reason": reason})
+        self._emit("MEETING_STATUS_CHANGED", {
+            "status": LIVE_ENDED, "timestamp": _iso(now), "reason": reason, "application_id": sess.application_id,
+        })
         self._walk_state(s, sess, IS.INTERVIEW_COMPLETED, actor=actor)
         sess.jitsi_room_closed = True
         rep = self.generate_live_report(s, sess, actor=actor)

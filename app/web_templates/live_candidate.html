@@ -249,9 +249,14 @@
     ended = true; state.meeting_status = "LIVE_ENDED"; renderHeader(); renderQuestion();
     if (msg) $("endedMsg").textContent = msg;
     $("endedModal").style.display = "flex"; $("tabModal").style.display = "none";
+    ["submitBtn", "micBtn", "vidBtn", "handBtn"].forEach((id) => { if ($(id)) $(id).disabled = true; });
+    try { jitsiApi && jitsiApi.executeCommand("hangup"); } catch (e) {}
     try { jitsiApi && jitsiApi.dispose(); } catch (e) {}
     $("jitsi").innerHTML = `<div class="ph"><b>Meeting room closed</b><span>This interview has ended.</span></div>`;
     stopRecording(true);
+    if (state.completion_url) {
+      setTimeout(() => { window.location.href = state.completion_url; }, 1500);
+    }
   }
 
   // ------------------------------------------------------------- real-time events

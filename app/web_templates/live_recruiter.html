@@ -271,10 +271,20 @@
     try { await L.api(`/questions/${encodeURIComponent(q.question_id)}/launch`, { method: "POST" }); }
     catch (e) { L.toast(e.message); renderGenerated(); }
   };
+  function closeAndRedirect() {
+    try { jitsiApi && jitsiApi.executeCommand("hangup"); } catch (e) {}
+    L.disposeJitsi($("jitsi"));
+    $("jitsi").innerHTML = `<div class="ph"><b>Live Ended</b><span>The meeting has been closed. Redirecting to dashboard…</span></div>`;
+    $("launchBtn").disabled = true; $("endBtn").disabled = true;
+    const target = state.application_id ? `/dashboard/${encodeURIComponent(state.application_id)}` : "/dashboard";
+    setTimeout(() => { window.location.href = target; }, 700);
+  }
+
   $("endBtn").onclick = async () => {
     if (!confirm("End the interview for everyone? The meeting will be closed and the final AI Evaluation Report generated.")) return;
     $("endBtn").disabled = true;
-    try { await L.api("/end", { method: "POST" }); } catch (e) { L.toast(e.message); $("endBtn").disabled = false; }
+    try { await L.api("/end", { method: "POST" }); closeAndRedirect(); }
+    catch (e) { L.toast(e.message); $("endBtn").disabled = false; }
   };
 
   // ------------------------------------------------------------- real-time events
@@ -282,8 +292,7 @@
     const q = d.question_id ? byId(d.question_id) : null;
     if (type === "MEETING_STATUS_CHANGED") {
       state.meeting_status = d.status;
-      if (d.status === "LIVE_ENDED") { L.disposeJitsi($("jitsi"));
-        $("jitsi").innerHTML = `<div class="ph"><b>Live Ended</b><span>The meeting has been closed.</span></div>`; }
+      if (d.status === "LIVE_ENDED") { closeAndRedirect(); }
       render();
     } else if (type === "QUESTION_LAUNCHED") {
       state.active_question = d; currentQid = d.question_id;
@@ -348,7 +357,7 @@
       readyToClose: () => { if (state.meeting_status !== "LIVE_ENDED") $("endBtn").click(); },
     }, (a) => { jitsiApi = a; });
   } else {
-    $("jitsi").innerHTML = `<div class="ph"><b>Live Ended</b><span>The meeting has been closed.</span></div>`;
+    closeAndRedirect();
   }
   L.connect(onEvent, rehydrate);
 })();
