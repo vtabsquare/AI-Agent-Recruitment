@@ -284,7 +284,7 @@
 
     <div class="filter-bar">
       <a class="filter-tab {% if not active_status %}active{% endif %}" href="/dashboard">All ({{ stats.total }})</a>
-      {% for st in screening_statuses %}
+      {% for st in screening_statuses if st != 'Manual Review Required' %}
         <a class="filter-tab {% if active_status == st %}active{% endif %}" href="/dashboard?status={{ st|urlencode }}">{{ st }}</a>
       {% endfor %}
     </div>
