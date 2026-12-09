@@ -187,14 +187,21 @@ class GmailProvider(MailProvider):
     def should_fetch(self, provider_message_id: str) -> bool:
         """Fetch only headers + attachment filenames first; skip unrelated mail before downloading body/attachments."""
         svc = self._svc()
-        m = self._call(
-            svc.users().messages().get(
-                userId="me",
-                id=provider_message_id,
-                format="metadata",
-                metadataHeaders=["From", "Subject", "Auto-Submitted", "Precedence", "List-Id", "In-Reply-To"],
+        try:
+            m = self._call(
+                svc.users().messages().get(
+                    userId="me",
+                    id=provider_message_id,
+                    format="metadata",
+                    metadataHeaders=["From", "Subject", "Auto-Submitted", "Precedence", "List-Id", "In-Reply-To"],
+                )
             )
-        )
+        except MailTransientError as exc:
+            msg = str(exc)
+            if "404" in msg or "notFound" in msg or "Requested entity was not found" in msg:
+                log.info("Gmail message %s no longer exists (404); skipping", provider_message_id)
+                return False
+            raise
         payload = m.get("payload", {})
         hdrs = {h["name"].lower(): h["value"] for h in payload.get("headers", []) if "name" in h}
         _, sender = parseaddr(hdrs.get("from", ""))

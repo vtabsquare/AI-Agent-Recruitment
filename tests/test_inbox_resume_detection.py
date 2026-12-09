@@ -214,3 +214,25 @@ def test_automatic_inbox_resume_detection_all_10_cases(tmp_path, capsys):
     assert "LinkedIn" not in out
     assert "Brevo" not in out
     assert "Dinner this Friday" not in out
+
+
+def test_ingest_mailbox_skips_404_deleted_message_and_advances_checkpoint(h, monkeypatch):
+    """Deleted Gmail messages (404 Requested entity was not found) must be skipped so mail_checkpoint advances."""
+    from app.agents.pipeline import ingest_mailbox
+    from app.db.models import IntegrationState
+    from app.integrations.mail_base import MailTransientError
+
+    monkeypatch.setattr(h.ctx.mail, "fetch_new", lambda cp: (["deleted-mid-404"], {"history_id": "99999"}))
+    monkeypatch.setattr(
+        h.ctx.mail,
+        "should_fetch",
+        lambda mid: (_ for _ in ()).throw(
+            MailTransientError('Gmail API error 404: <HttpError 404 returned "Requested entity was not found.">')
+        ),
+    )
+
+    stored = ingest_mailbox(h.ctx)
+    assert stored == 0
+    with h.ctx.db.session() as s:
+        row = s.get(IntegrationState, "mail_checkpoint")
+        assert row is not None and row.value == {"history_id": "99999"}

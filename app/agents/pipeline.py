@@ -28,7 +28,7 @@ from app.documents.processing import (
 from app.documents.profile import detect_injection, extract_profile, norm
 from app.domain.schemas import CandidateProfile, Decision, EmailIntent, InboundEmail, ScreeningReport
 from app.domain.states import ACTIVE_STATES, PUBLIC_STATUS, TERMINAL_STATES, AppState
-from app.integrations.mail_base import MailAuthError, MailTransientError
+from app.integrations.mail_base import MailAuthError, MailPermanentError, MailTransientError
 from app.integrations.storage import object_key
 from app.logging_setup import emit_activity, get_logger, log_context
 from app.services.approvals import (
@@ -111,7 +111,16 @@ def ingest_mailbox(ctx: AppContext, reconcile: bool = False) -> int:
                 skipped_unrelated += 1
                 continue
             em = ctx.mail.get_message(mid)
+        except MailPermanentError as e:
+            log.info("Skipping permanently missing message %s: %s", mid, e)
+            continue
         except (MailAuthError, MailTransientError) as e:
+            err_s = str(e)
+            if isinstance(e, MailTransientError) and (
+                "Gmail API error 404" in err_s or "Requested entity was not found" in err_s
+            ):
+                log.info("Message %s no longer exists in mailbox (404); skipping and advancing checkpoint", mid)
+                continue
             log.warning("Could not fetch message %s (%s); checkpoint not advanced", mid, e)
             return stored
         if store_inbound(ctx, em):
