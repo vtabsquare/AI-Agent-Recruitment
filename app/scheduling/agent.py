@@ -873,21 +873,33 @@ def _book(ctx: AppContext, s: Session, req: SchedulingRequest, slot: AdminAvaila
             sched_event(s, app.id, "ATTENDEES_CORRECTED", req=req, payload={"had": ev["attendees"], "set": expected})
             ev = ctx.calendar.set_attendees(cal.provider_event_id, expected)
     except CalendarAuthError as e:
-        return _calendar_auth_problem(ctx, s, app, req, slot, str(e))
+        if not live_jitsi:
+            return _calendar_auth_problem(ctx, s, app, req, slot, str(e))
+        log.warning("Google Calendar auth unavailable (%s) for live VTab booking %s - continuing without calendar event",
+                    e, iv.id)
+        ctx.calendar_auth_ok = False
+        cal.status, cal.last_error = "FAILED", f"CalendarAuthError: {e}"[:500]
+        ev = None
     except (CalendarUnavailable, CalendarTimeout, CalendarError) as e:
         cal.last_error = f"{type(e).__name__}: {e}"[:500]
-        if "Meet" in str(e) or SchedState(req.status) == Q.MEET_LINK_PENDING:
-            mlink.status, mlink.last_error = "FAILED" if mlink.attempts >= 3 else "PENDING", str(e)[:300]
-            if mlink.attempts >= 3:
-                s.commit()
-                return escalate_meet_failure(ctx, s, app, req, iv, str(e))
-        if SchedState(req.status) in (Q.BOOKING_IN_PROGRESS, Q.MEET_LINK_PENDING):
-            sched_transition(s, req, Q.BOOKING_RETRY_PENDING, reason=f"calendar step failed: {type(e).__name__}")
-        s.commit()
-        raise CalendarRetry(str(e)) from e
+        if live_jitsi:
+            log.warning("Google Calendar error (%s) for live VTab booking %s - continuing without calendar event",
+                        e, iv.id)
+            cal.status = "FAILED"
+            ev = None
+        else:
+            if "Meet" in str(e) or SchedState(req.status) == Q.MEET_LINK_PENDING:
+                mlink.status, mlink.last_error = "FAILED" if mlink.attempts >= 3 else "PENDING", str(e)[:300]
+                if mlink.attempts >= 3:
+                    s.commit()
+                    return escalate_meet_failure(ctx, s, app, req, iv, str(e))
+            if SchedState(req.status) in (Q.BOOKING_IN_PROGRESS, Q.MEET_LINK_PENDING):
+                sched_transition(s, req, Q.BOOKING_RETRY_PENDING, reason=f"calendar step failed: {type(e).__name__}")
+            s.commit()
+            raise CalendarRetry(str(e)) from e
 
     # ---- verified: persist + invite
-    meeting_url = ev.get("meet_url")
+    meeting_url = ev.get("meet_url") if ev else None
     if live_jitsi:
         # customised Jitsi room + live session; meet_url carries the CANDIDATE link only
         from app.interview.live_interview import provision_live_interview
@@ -897,10 +909,12 @@ def _book(ctx: AppContext, s: Session, req: SchedulingRequest, slot: AdminAvaila
             meeting_url = provision_live_interview(ctx, s, iv)
         except Exception as e:  # never lose a verified booking: fall back to the calendar's own link if any
             log.error("Live Jitsi provisioning failed for %s: %s", iv.id, e)
-            if not ev.get("meet_url"):
+            if not (ev and ev.get("meet_url")):
                 raise
             meeting_url = ev["meet_url"]
-    mlink.url, mlink.status, mlink.verified_at, mlink.provider_event_id = meeting_url, "READY", utcnow(), ev["id"]
+    mlink.url, mlink.status, mlink.verified_at, mlink.provider_event_id = (
+        meeting_url, "READY", utcnow(), (ev["id"] if ev else None)
+    )
     iv.meet_url, iv.status, iv.confirmed_at = meeting_url, "SCHEDULED", utcnow()
     iv.start_utc, iv.end_utc = slot.start_utc, slot.end_utc
     cal.last_synced_at = utcnow()

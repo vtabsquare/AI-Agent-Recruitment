@@ -339,3 +339,38 @@ def test_confirm_interview_transitions_immediately_and_preserves_hold_on_retry(h
     rec_mail = h.outbox("sched_interviewer_confirmation_live", to=ADMIN)
     assert cand_mail and cand_mail[-1].status == "SENT"
     assert rec_mail and rec_mail[-1].status == "SENT" and rec_mail[-1].attachment_paths
+
+
+def test_confirm_interview_proceeds_with_vtab_when_calendar_auth_fails(h, monkeypatch):
+    """When MEETING_PROVIDER=jitsi (VTab Meet), expired Google Calendar OAuth must NOT block Confirm Interview."""
+    from app.db.models import Application, InterviewSession
+    from app.domain.states import AppState
+    from app.integrations.calendar import CalendarAuthError
+
+    h.settings.meeting_provider = "jitsi"
+    client = _client(h)
+    app_a = _apply(h, "calfail@example.org", "Cal Fail")
+    day = _weekday(4)
+    assert _send(client, _admin_token(h, app_a.id), day, keys=("AFTERNOON",)).status_code == 200
+    assert client.post("/scheduling/candidate", data={"token": _offer_token(h, "calfail@example.org"),
+                                                      "selection": "option_1"}).status_code == 200
+
+    def _auth_err(*a, **kw):
+        raise CalendarAuthError("Token has been expired or revoked.")
+
+    monkeypatch.setattr(h.ctx.calendar, "find_by_key", _auth_err)
+    monkeypatch.setattr(h.ctx.calendar, "create_event", _auth_err)
+
+    r_ok = client.post(f"/dashboard/{app_a.id}/scheduling/confirm",
+                       data={"request_id": _req(h, app_a.id).id, "action": "confirm"}, follow_redirects=False)
+    assert r_ok.status_code == 303 and "msg=" in r_ok.headers["location"]
+
+    with h.ctx.db.session() as s:
+        assert s.get(Application, app_a.id).state == AppState.INTERVIEW_SCHEDULED.value
+        assert _req(h, app_a.id).status == SchedState.INTERVIEW_SCHEDULED.value
+        iv = s.scalar(select(Interview).where(Interview.application_id == app_a.id, Interview.status == "SCHEDULED"))
+        assert iv is not None and "/live/" in (iv.meet_url or "")
+        assert s.scalar(select(InterviewSession).where(InterviewSession.interview_id == iv.id)) is not None
+
+    assert h.outbox("sched_candidate_confirmation_live", to="calfail@example.org")[-1].status == "SENT"
+    assert h.outbox("sched_interviewer_confirmation_live", to=ADMIN)[-1].status == "SENT"
