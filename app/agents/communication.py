@@ -377,6 +377,72 @@ def ctx_rfc(ctx: AppContext, oid: str) -> str:
         return s.get(EmailOutbox, oid).rfc822_message_id
 
 
+def _group_key(row: EmailOutbox) -> tuple[str, str, str]:
+    cid = row.candidate_id or (f"app:{row.application_id}" if row.application_id else f"row:{row.id}")
+    scope = (
+        "CANDIDATE" if row.category in CANDIDATE_CATEGORIES
+        else ("RECRUITER" if row.category in RECRUITER_CATEGORIES else f"cat:{row.category}")
+    )
+    return (cid, row.to_addr, scope)
+
+
+def _validate_outbox_row(s: Session, ctx: AppContext, row: EmailOutbox, app: Application | None) -> str | None:
+    st = ctx.settings
+    block = None
+    if row.category in CANDIDATE_CATEGORIES and app is not None:
+        if row.to_addr != app.reply_to_addr:
+            block = "recipient no longer matches application record"
+        elif app.state == AppState.WITHDRAWN.value and row.template_key != "withdrawal_ack":
+            block = "application withdrawn before sending"
+    if row.on_sent_action == "MARK_SHORTLIST_SENT" and app and app.state != AppState.SHORTLIST_APPROVED.value:
+        block = block or f"application state is {app.state}, expected SHORTLIST_APPROVED"
+    if row.on_sent_action == "MARK_REJECTION_SENT" and app and app.state != AppState.REJECTION_APPROVED.value:
+        block = block or f"application state is {app.state}, expected REJECTION_APPROVED"
+    hook = PRE_SEND_HOOKS.get((row.on_sent_action or "").split(":", 1)[0])
+    if not block and hook is not None:
+        block = hook(s, ctx, row)
+    if block:
+        row.status = "CANCELLED"
+        row.last_error = block
+        log.warning("Outbox %s cancelled: %s", row.id, block)
+        audit(s, "communication", "send_cancelled", "SKIPPED", application_id=row.application_id,
+              detail={"outbox_id": row.id, "reason": block})
+        return "CANCELLED"
+    if (
+        st.mode == Mode.TEST
+        and st.test_recipient_allowlist
+        and "*" not in st.test_recipient_allowlist
+        and row.to_addr not in st.test_recipient_allowlist
+    ):
+        row.status = "BLOCKED"
+        row.last_error = "TEST mode: recipient not in TEST_RECIPIENT_ALLOWLIST"
+        emit_activity("EMAIL", f"Outbox Blocked ({row.template_key} -> {row.to_addr})", "BLOCKED",
+                      level="WARNING", app_id=row.application_id or "-")
+        return "BLOCKED"
+    return None
+
+
+def _load_attachments(ctx: AppContext, row: EmailOutbox):
+    from pathlib import Path
+    from app.domain.schemas import RawAttachment
+    st = ctx.settings
+    raw_atts: list[RawAttachment] = []
+    for item in (row.attachment_paths or []):
+        p = Path(item.get("path", ""))
+        if not p.is_absolute():
+            p = st.local_storage_dir / p
+        data = p.read_bytes() if p.exists() else None
+        if data is None and item.get("storage_key"):
+            data = ctx.storage.get(item["storage_key"])  # private object storage (e.g. Supabase)
+        if data is not None:
+            raw_atts.append(RawAttachment(
+                filename=item.get("filename") or p.name,
+                declared_mime=item.get("mime") or "application/pdf",
+                data=data,
+            ))
+    return raw_atts
+
+
 def dispatch_outbox(ctx: AppContext, limit: int = 20) -> int:
     with ctx.db.session() as s:
         reason = outbound_blocked_reason(s, ctx)
@@ -387,16 +453,137 @@ def dispatch_outbox(ctx: AppContext, limit: int = 20) -> int:
                 ctx.flags["outbound_block_logged"] = reason
             return 0
         ctx.flags.pop("outbound_block_logged", None)
-        due = s.scalars(select(EmailOutbox.id).where(EmailOutbox.status == "PENDING",
-                                                     EmailOutbox.next_attempt_at <= utcnow())
-                        .order_by(EmailOutbox.created_at).limit(limit)).all()
+        due_rows = s.scalars(select(EmailOutbox).where(EmailOutbox.status == "PENDING",
+                                                        EmailOutbox.next_attempt_at <= utcnow())
+                             .order_by(EmailOutbox.created_at, EmailOutbox.id).limit(limit)).all()
+        groups: dict[tuple[str, str, str], list[str]] = {}
+        for r in due_rows:
+            groups.setdefault(_group_key(r), []).append(r.id)
     sent = 0
-    for oid in due:
-        if _dispatch_one(ctx, oid):
-            sent += 1
+    for oids in groups.values():
+        sent += _dispatch_group(ctx, oids)
         if not ctx.mail_auth_ok:
             break
     return sent
+
+
+def _dispatch_group(ctx: AppContext, oids: list[str]) -> int:
+    if len(oids) == 1:
+        return 1 if _dispatch_one(ctx, oids[0]) else 0
+    import hashlib
+    st = ctx.settings
+    valid_ids: list[str] = []
+    first_app_id: str | None = None
+    first_cid: str = ""
+    out: OutgoingEmail | None = None
+    with ctx.db.session() as s:
+        valid_rows: list[EmailOutbox] = []
+        for oid in oids:
+            claimed = s.execute(update(EmailOutbox).where(EmailOutbox.id == oid, EmailOutbox.status == "PENDING")
+                                .values(status="SENDING", sending_started_at=utcnow(),
+                                        attempts=EmailOutbox.attempts + 1)).rowcount
+            if claimed != 1:
+                continue
+            row = s.get(EmailOutbox, oid)
+            app = s.get(Application, row.application_id) if row.application_id else None
+            if _validate_outbox_row(s, ctx, row, app) is None:
+                valid_rows.append(row)
+        if not valid_rows:
+            return 0
+        valid_ids = [r.id for r in valid_rows]
+        first_row = valid_rows[0]
+        first_app_id = first_row.application_id
+        first_cid = first_row.correlation_id or first_row.id
+        if first_row.email_thread_id and not first_row.thread_id:
+            eth = s.get(EmailThread, first_row.email_thread_id)
+            if eth and eth.provider_thread_id:
+                first_row.thread_id = eth.provider_thread_id
+        if len(valid_rows) == 1:
+            out = OutgoingEmail(
+                to_addr=first_row.to_addr, subject=first_row.subject, body_text=first_row.body_text,
+                body_html=first_row.body_html or "", rfc822_message_id=first_row.rfc822_message_id,
+                thread_id=first_row.thread_id, in_reply_to=first_row.in_reply_to,
+                references=first_row.references, outbox_id=first_row.id,
+                attachments=_load_attachments(ctx, first_row),
+            )
+        else:
+            seen_att: set[tuple[str, str]] = set()
+            merged_atts = []
+            text_sections: list[str] = []
+            html_sections: list[str] = []
+            any_html = any(bool(r.body_html) for r in valid_rows)
+            for idx, r in enumerate(valid_rows, 1):
+                for att in _load_attachments(ctx, r):
+                    key = (att.filename, hashlib.sha256(att.data).hexdigest())
+                    if key not in seen_att:
+                        seen_att.add(key)
+                        merged_atts.append(att)
+                text_sections.append(f"--- Update {idx}: {r.subject} ---\n{r.body_text.strip()}")
+                if any_html:
+                    part_html = r.body_html or f"<pre style='white-space:pre-wrap;font-family:inherit;'>{html.escape(r.body_text)}</pre>"
+                    html_sections.append(
+                        f'<div style="border-top:1px solid #e2e8f0;padding-top:12px;margin-top:12px;">'
+                        f'<div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Update {idx}: {html.escape(r.subject)}</div>'
+                        f'{part_html}</div>'
+                    )
+            subj = first_row.subject if st.email_thread_unify_subject else (
+                f"{first_row.subject} (+{len(valid_rows) - 1} updates)"[:250]
+            )
+            out = OutgoingEmail(
+                to_addr=first_row.to_addr,
+                subject=subj,
+                body_text="\n\n".join(text_sections) + "\n",
+                body_html="\n".join(html_sections) if any_html else "",
+                rfc822_message_id=valid_rows[-1].rfc822_message_id,
+                thread_id=first_row.thread_id,
+                in_reply_to=first_row.in_reply_to,
+                references=first_row.references,
+                outbox_id=first_row.id,
+                attachments=merged_atts,
+            )
+    with log_context(correlation_id=first_cid, application_id=first_app_id):
+        try:
+            result = ctx.mail.send(out)
+        except MailAuthError as e:
+            ctx.mail_auth_ok = False
+            with ctx.db.session() as s:
+                for oid in valid_ids:
+                    r = s.get(EmailOutbox, oid)
+                    r.status, r.attempts, r.last_error = "PENDING", max(0, r.attempts - 1), f"auth: {e}"
+            log.error("Send paused - mail authentication required: %s", e)
+            return 0
+        except MailPermanentError as e:
+            with ctx.db.session() as s:
+                for oid in valid_ids:
+                    r = s.get(EmailOutbox, oid)
+                    r.status, r.last_error = "DEAD", f"permanent: {e}"[:1000]
+                    record_event(s, "EMAIL_DELIVERY_FAILED", application_id=r.application_id,
+                                 payload={"outbox_id": oid, "template": r.template_key, "permanent": True})
+                    _run_dead_hooks(s, ctx, r, True)
+                    if r.category not in RECOVERY_OWNED_CATEGORIES:
+                        operator_alert(s, ctx, f"Email rejected by provider ({r.template_key})",
+                                       f"Outbox {oid}: {e}", key=f"dead:{oid}")
+            return 0
+        except Exception as e:
+            with ctx.db.session() as s:
+                for oid in valid_ids:
+                    r = s.get(EmailOutbox, oid)
+                    r.last_error = f"{type(e).__name__}: {e}"[:1000]
+                    if r.attempts >= r.max_attempts:
+                        r.status = "DEAD"
+                        record_event(s, "EMAIL_DELIVERY_FAILED", application_id=r.application_id,
+                                     payload={"outbox_id": oid, "template": r.template_key, "attempts": r.attempts})
+                        _run_dead_hooks(s, ctx, r, False)
+                    else:
+                        delay = backoff_seconds(r.attempts, base=30)
+                        r.status = "PENDING"
+                        r.next_attempt_at = utcnow() + timedelta(seconds=delay)
+            return 0
+        with ctx.db.session() as s:
+            for oid in valid_ids:
+                r = s.get(EmailOutbox, oid)
+                _mark_sent(s, ctx, r, provider_message_id=result.provider_message_id, thread_id=result.thread_id)
+        return len(valid_ids)
 
 
 def _dispatch_one(ctx: AppContext, oid: str) -> bool:

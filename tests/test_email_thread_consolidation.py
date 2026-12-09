@@ -184,13 +184,20 @@ def test_queued_batch_inherits_provider_thread_id_and_mime_headers(make_harness)
             variables={}, idempotency_key="batch-1", category="CANDIDATE_ONBOARDING", application=app_obj,
             subject_override="Congratulations! You Have Been Selected", body_override="You have been selected.",
         )
+        assert o1 is not None
+        id1 = o1.id
+
+    dispatch_outbox(h.ctx)
+
+    with h.ctx.db.session() as s:
+        app_obj = s.scalar(select(Application).where(Application.reply_to_addr == "ram2@example.org"))
         o2 = enqueue_email(
             s, h.ctx, template_key="candidate_officially_onboarded", to_addr="ram2@example.org",
             variables={}, idempotency_key="batch-2", category="CANDIDATE_ONBOARDING", application=app_obj,
             subject_override="Congratulations! You Are Officially Onboarded", body_override="You are onboarded.",
         )
-        assert o1 is not None and o2 is not None
-        id1, id2 = o1.id, o2.id
+        assert o2 is not None
+        id2 = o2.id
 
     dispatch_outbox(h.ctx)
 
