@@ -550,7 +550,7 @@ def test_15s_timer_unanswered_scoring_fit_pdf_email_and_dashboard_ui(h):
         res = c.post(f"/api/interviews/{sid}/live/questions/{q['question_id']}/launch?token={rec_tok}")
         assert res.status_code == 200
         launched = res.json()
-        assert launched["display_seconds"] == 20 and launched["expires_at"]
+        assert launched["display_seconds"] == 180 and launched["expires_at"]
         if i == 0:
             # Simulate 20s timer expiry on server -> candidate refresh masks prompt and submission is rejected (400)
             with h.ctx.db.session() as s:
@@ -629,8 +629,8 @@ def test_verbal_and_coding_dynamic_switch_selection_and_scoring(h):
     s1 = rec.get(f"/interview/recruiter/{sid}?token={rec_tok}").text
     s2 = rec.get(f"/interview/recruiter/{sid}/monitor?token={rec_tok}").text
     cs = cand.get(f"/interview/live/candidate?token={cand_tok}").text
-    assert "Section A: Verbal" in s1 and "Section B: Coding" in s1
-    assert "VERBAL QUESTIONS" in s2 and "CODING QUESTIONS" in s2 and 'class="top-split"' in s2
+    assert all(x in s1 for x in ("1 · Verbal", "2 · Technical", "3 · Scenario", "4 · Coding", 'id="diffFilter"'))
+    assert "VERBAL · TECHNICAL · SCENARIO QUESTIONS" in s2 and "CODING QUESTIONS" in s2 and 'id="qFilters"' in s2 and 'class="top-split"' in s2
     assert 'id="codeEditor"' in cs and 'id="codeLang"' in cs
 
     # Independent selection: select 2 verbal + 1 python coding question, but launch only 1 verbal + 1 coding
@@ -642,18 +642,18 @@ def test_verbal_and_coding_dynamic_switch_selection_and_scoring(h):
 
     # 1. Launch Verbal Question -> 20s timer + VERBAL mode
     lv = rec.post(f"/api/interviews/{sid}/live/questions/{v1['question_id']}/launch?token={rec_tok}")
-    assert lv.status_code == 200 and lv.json()["display_seconds"] == 20
+    assert lv.status_code == 200 and lv.json()["display_seconds"] == 180
     c_v1 = cand.get(f"/api/interviews/{sid}/live/state?token={cand_tok}").json()["active_question"]
-    assert c_v1["question_mode"] == "VERBAL" and c_v1["display_seconds"] == 20
+    assert c_v1["question_mode"] == "VERBAL" and c_v1["display_seconds"] == 180
     ans_v1 = " ".join(v1.get("expected_key_points") or []) + " " + (v1.get("reference_answer") or "")
     assert cand.post(f"/api/interviews/{sid}/live/answers?token={cand_tok}",
                      json={"question_id": v1["question_id"], "answer_text": ans_v1}).status_code == 200
 
     # 2. Launch Coding Question -> 10m (600s) timer + CODING mode (reference_code hidden from candidate)
     lc = rec.post(f"/api/interviews/{sid}/live/questions/{py_coding['question_id']}/launch?token={rec_tok}")
-    assert lc.status_code == 200 and lc.json()["display_seconds"] == 600
+    assert lc.status_code == 200 and lc.json()["display_seconds"] == 900
     c_cod = cand.get(f"/api/interviews/{sid}/live/state?token={cand_tok}").json()["active_question"]
-    assert c_cod["question_mode"] == "CODING" and c_cod["display_seconds"] == 600 and "reference_code" not in (c_cod.get("coding") or {})
+    assert c_cod["question_mode"] == "CODING" and c_cod["display_seconds"] == 900 and "reference_code" not in (c_cod.get("coding") or {})
     ref_code = (py_coding.get("coding") or {}).get("reference_code") or "def solve(x):\n    return 0\n"
     sub_cod = cand.post(f"/api/interviews/{sid}/live/answers?token={cand_tok}", json={
         "question_id": py_coding["question_id"],

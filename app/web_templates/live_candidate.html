@@ -35,6 +35,7 @@
     </div>
     <div style="display:flex;align-items:center;gap:10px;">
       <span id="statusPill" class="pill sched"></span>
+      <span id="meetClock" class="pill" title="Interview time remaining (starts when both the recruiter and the candidate have joined)" style="background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;font-variant-numeric:tabular-nums;"></span>
       <button class="btn btn-ghost btn-sm" id="fsBtn" title="Recommended: keep the interview in full screen">⛶ Full screen</button>
     </div>
   </div>
@@ -127,8 +128,7 @@
     L.statusPill($("statusPill"), state.meeting_status);
   }
 
-  function fmtCountdown(sec, isCoding) {
-    if (!isCoding) return `${sec}s`;
+  function fmtCountdown(sec, isCoding) {  // mm:ss for every section (3:00 verbal / 15:00 coding)
     const m = Math.floor(sec / 60), s = sec % 60;
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
@@ -157,7 +157,7 @@
           : "Question time expired (20s). No further answers are accepted for this question.";
         expMsg.style.display = "block";
         pill.style.background = "#fee2e2"; pill.style.color = "#991b1b"; pill.style.borderColor = "#fecaca";
-        pill.textContent = `⏱ ${isCoding ? "00:00" : "0s"} (Expired)`;
+        pill.textContent = `⏱ ${"00:00"} (Expired)`;
         if (!q.submitted) {
           $("answer").readOnly = true; $("codeEditor").readOnly = true; $("codeLang").disabled = true;
           $("submitBtn").disabled = true; $("recBtn").disabled = true;
@@ -246,7 +246,7 @@
   }
 
   function endInterview(msg) {
-    ended = true; state.meeting_status = "LIVE_ENDED"; renderHeader(); renderQuestion();
+    ended = true; window.__vtabInterviewEnded = true; state.meeting_status = "LIVE_ENDED"; renderHeader(); renderQuestion();
     if (msg) $("endedMsg").textContent = msg;
     $("endedModal").style.display = "flex"; $("tabModal").style.display = "none";
     ["submitBtn", "micBtn", "vidBtn", "handBtn"].forEach((id) => { if ($(id)) $(id).disabled = true; });
@@ -261,6 +261,7 @@
 
   // ------------------------------------------------------------- real-time events
   function onEvent(type, d) {
+    L.clockEvent(type, d);
     if (type === "QUESTION_LAUNCHED") {
       if (!state.active_question || state.active_question.question_id !== d.question_id) resetAnswer();
       state.active_question = Object.assign({}, d, { submitted: false, submitted_answer: null });
@@ -281,7 +282,7 @@
     }
   }
   async function rehydrate() {
-    try { state = await L.api("/state"); renderHeader(); renderQuestion(); if (state.meeting_status === "LIVE_ENDED") endInterview(); } catch (e) {}
+    try { state = await L.api("/state"); L.clockInit(state); renderHeader(); renderQuestion(); if (state.meeting_status === "LIVE_ENDED") endInterview(); } catch (e) {}
   }
 
   // ------------------------------------------------------------- submit
@@ -402,6 +403,7 @@
     videoConferenceJoined: () => L.api("/presence", { method: "POST", body: { state: "joined" } }).catch(() => {}),
     videoConferenceLeft: () => L.api("/presence", { method: "POST", body: { state: "left" } }).catch(() => {}),
   }, (a) => { jitsiApi = a; });
+  L.clockInit(state);
   L.connect(onEvent, rehydrate);
 })();
 </script>

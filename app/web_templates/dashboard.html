@@ -458,6 +458,60 @@
                 {% if sc.latest_pref.raw and not sc.latest_pref.date_display %}<div>{{ sc.latest_pref.raw }}</div>{% endif %}
               </div>
             {% endif %}
+            {% if sc.pending_selection %}
+              <div id="pending-confirmation" style="margin:10px 0; padding:12px 14px; border-radius:8px; background:#ecfdf5; border:1px solid #a7f3d0; border-left:4px solid #059669; font-size:0.9rem;">
+                <strong style="color:#065f46;">Candidate is available – awaiting your confirmation</strong><br />
+                Preferred slot: <strong>{{ sc.pending_selection.when }}</strong>
+                <span style="color:var(--muted); font-size:0.8rem;">(held, not booked &middot; {{ sc.pending_selection.request_id }})</span>
+                <form method="post" action="/dashboard/{{ detail.app.id }}/scheduling/confirm" style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <input type="hidden" name="request_id" value="{{ sc.pending_selection.request_id }}">
+                  <button type="submit" name="action" value="confirm" class="btn btn-primary" style="background:#059669;">Confirm Interview</button>
+                  <input type="text" name="reason" placeholder="Optional note if declining" style="flex:1; min-width:180px; padding:6px 8px;">
+                  <button type="submit" name="action" value="decline" class="btn btn-sec">Decline &amp; Pick Another Date</button>
+                </form>
+              </div>
+            {% elif not sc.has_scheduled %}
+              <div id="slot-picker" style="margin:10px 0; padding:12px 14px; border-radius:8px; background:#f8fbff; border:1px solid #bfdbfe; font-size:0.88rem;">
+                <strong style="color:#1e3a8a;">Send Interview Slots</strong>
+                <span style="color:var(--muted); font-size:0.8rem;">Default daily slots &middot; Morning 11:00 AM – 1:00 PM &middot; Afternoon 3:30 PM – 5:00 PM ({{ sc.round_tz }})</span>
+                <form method="post" action="/dashboard/{{ detail.app.id }}/scheduling/send-slots" id="dashSlotForm" style="margin-top:8px;">
+                  <label>Interview date <input type="date" name="slot_date" id="dashSlotDate" style="padding:5px 8px;"></label>
+                  <div id="dashSlotList" style="margin-top:8px;"><span style="color:var(--muted);">Pick a date to see the available slots.</span></div>
+                  <div id="dashSlotMsg" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412;"></div>
+                  <button type="submit" class="btn btn-primary" id="dashSendBtn" style="margin-top:8px;" disabled>Send Interview Slots</button>
+                </form>
+                <script>
+                  (function() {
+                    var appId = {{ detail.app.id|tojson }};
+                    var d = document.getElementById('dashSlotDate');
+                    function esc(s) { var x = document.createElement('div'); x.textContent = s == null ? '' : String(s); return x.innerHTML; }
+                    function load(v) {
+                      fetch('/dashboard/' + encodeURIComponent(appId) + '/scheduling/slots?date=' + encodeURIComponent(v))
+                        .then(function(r) { return r.json(); }).then(function(data) {
+                          if (data.min_date && !d.min) d.min = data.min_date;
+                          if (!d.value && data.date) d.value = data.date;
+                          var h = '';
+                          (data.slots || []).forEach(function(sl) {
+                            h += '<label style="display:block; margin:4px 0;' + (sl.available ? '' : ' opacity:.55;') + '"><input type="checkbox" name="slot_keys" value="' + esc(sl.key) + '"' +
+                              (sl.available ? ' checked' : ' disabled') + '> <strong>' + esc(sl.display) + '</strong> – ' + esc(sl.available ? 'Available' : sl.reason) + '</label>';
+                          });
+                          document.getElementById('dashSlotList').innerHTML = h || esc(data.detail || 'No slots configured.');
+                          var m = document.getElementById('dashSlotMsg');
+                          var nd = (data.next_available || []).map(function(x) { return '<button type="button" class="btn btn-sec btn-sm" data-date="' + esc(x.date) + '" style="margin:4px 4px 0 0;">' + esc(x.display) + '</button>'; }).join('');
+                          m.innerHTML = esc(data.message || '') + (nd ? '<div>' + nd + '</div>' : '');
+                          m.style.display = data.message ? 'block' : 'none';
+                          document.getElementById('dashSendBtn').disabled = !data.any_available;
+                        }).catch(function() {});
+                    }
+                    d.addEventListener('change', function() { if (d.value) load(d.value); });
+                    document.getElementById('dashSlotMsg').addEventListener('click', function(e) {
+                      var b = e.target.closest('button[data-date]'); if (b) { d.value = b.getAttribute('data-date'); load(d.value); }
+                    });
+                    load('');
+                  })();
+                </script>
+              </div>
+            {% endif %}
             <table>
               <thead><tr><th>#</th><th>Type</th><th>Status</th><th>Admin</th><th>Candidate preference</th><th>Created (UTC)</th></tr></thead>
               <tbody>

@@ -245,6 +245,26 @@ def _m0010_phase4_agents(engine: Engine) -> None:
     models.Base.metadata.create_all(engine, tables=tables)
 
 
+def _m0012_question_category(engine: Engine) -> None:
+    """Phase 3: section of each persisted interview question (VERBAL / TECHNICAL / SCENARIO / CODING). Additive."""
+    _add_col_if_missing(engine, "session_question_sets", "question_category", "VARCHAR(16)")
+
+
+def _m0011_interview_slot_reservations(engine: Engine) -> None:
+    """Automated daily slots: cross-application slot reservations with a partial UNIQUE index (double-booking lock).
+
+    Purely additive (one new table); no existing table, column or CHECK constraint is touched.
+    """
+    models.Base.metadata.create_all(engine, tables=[models.Base.metadata.tables["interview_slot_reservations"]])
+
+
+def _m0013_email_threads(engine: Engine) -> None:
+    """Email Thread Consolidation: email_threads table + candidate_id / email_thread_id on email_outbox."""
+    models.Base.metadata.create_all(engine, tables=[models.Base.metadata.tables["email_threads"]])
+    _add_col_if_missing(engine, "email_outbox", "candidate_id", "VARCHAR(64)")
+    _add_col_if_missing(engine, "email_outbox", "email_thread_id", "VARCHAR(64)")
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0001", "Phase 1 initial schema (16 tables + constraints)", _m0001_initial),
     ("0002", "Add body_html column to email_outbox", _m0002_outbox_html),
@@ -258,23 +278,50 @@ MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
      _m0008_live_timer_and_pdf_attachments),
     ("0009", "Role-based Verbal & Coding live interview integration", _m0009_verbal_and_coding_live),
     ("0010", "Phase 4 Evaluation, Follow-up (onboarding) and Recovery Agent tables", _m0010_phase4_agents),
+    ("0011", "Automated daily interview slots + slot reservation lock", _m0011_interview_slot_reservations),
+    ("0012", "Resume-based AI interview question sections", _m0012_question_category),
+    ("0013", "Email thread consolidation (email_threads + outbox thread columns)", _m0013_email_threads),
 ]
 
 
 def run_migrations(db: Database) -> list[str]:
-    """Apply pending migrations. Never drops or rewrites existing data."""
+    """Apply pending migrations. Never drops or rewrites existing data (safe under concurrent startups)."""
+    from sqlalchemy.exc import IntegrityError
+
     models.SchemaMigration.__table__.create(db.engine, checkfirst=True)
     applied: list[str] = []
-    with db.session() as s:
-        done = {m.version for m in s.query(models.SchemaMigration).all()}
-    for version, desc, fn in MIGRATIONS:
-        if version in done:
-            continue
-        log.info("Applying migration %s: %s", version, desc)
-        fn(db.engine)
+    is_pg = db.engine.dialect.name == "postgresql"
+    lock_conn = db.engine.connect() if is_pg else None
+    try:
+        if lock_conn is not None:
+            lock_conn.execute(text("SELECT pg_advisory_lock(88421013)"))
+            lock_conn.commit()
         with db.session() as s:
-            s.add(models.SchemaMigration(version=version, description=desc))
-        applied.append(version)
+            done = {m.version for m in s.query(models.SchemaMigration).all()}
+        for version, desc, fn in MIGRATIONS:
+            if version in done:
+                continue
+            with db.session() as s:
+                if s.get(models.SchemaMigration, version) is not None:
+                    done.add(version)
+                    continue
+            log.info("Applying migration %s: %s", version, desc)
+            fn(db.engine)
+            try:
+                with db.session() as s:
+                    if s.get(models.SchemaMigration, version) is None:
+                        s.add(models.SchemaMigration(version=version, description=desc))
+                        applied.append(version)
+            except IntegrityError:
+                log.info("Migration %s was concurrently recorded by another instance - continuing", version)
+    finally:
+        if lock_conn is not None:
+            try:
+                lock_conn.execute(text("SELECT pg_advisory_unlock(88421013)"))
+                lock_conn.commit()
+            except Exception:
+                pass
+            lock_conn.close()
     missing = set(models.Base.metadata.tables) - set(inspect(db.engine).get_table_names())
     if missing:
         raise RuntimeError(f"Schema incomplete after migrations, missing tables: {sorted(missing)}")

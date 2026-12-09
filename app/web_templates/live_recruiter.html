@@ -34,6 +34,7 @@
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
       <a class="btn btn-ghost btn-sm" id="openS2" href="{{ monitor_url }}" target="vtab-monitor-{{ session_id }}">Open Question Checklist &amp; Audit Trail</a>
       <span id="statusPill" class="pill sched"></span>
+      <span id="meetClock" class="pill" title="Interview time remaining (starts when both the recruiter and the candidate have joined)" style="background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;font-variant-numeric:tabular-nums;"></span>
       <div class="monitor"><span class="lbl">Live Monitoring</span><span id="tabCount" class="small" style="color:#fca5a5"></span></div>
       <button class="btn btn-red btn-sm" id="endBtn">End Interview</button>
     </div>
@@ -57,8 +58,13 @@
           <h3><span>Generated question</span>
             <span class="nav">
               <button class="btn btn-ghost btn-sm qtab on" data-qfilter="ALL" style="padding:4px 8px;">All</button>
-              <button class="btn btn-ghost btn-sm qtab" data-qfilter="VERBAL" style="padding:4px 8px;">Section A: Verbal</button>
-              <button class="btn btn-ghost btn-sm qtab" data-qfilter="CODING" style="padding:4px 8px;">Section B: Coding</button>
+              <button class="btn btn-ghost btn-sm qtab" data-qfilter="VERBAL" style="padding:4px 8px;">1 · Verbal</button>
+              <button class="btn btn-ghost btn-sm qtab" data-qfilter="TECHNICAL" style="padding:4px 8px;">2 · Technical</button>
+              <button class="btn btn-ghost btn-sm qtab" data-qfilter="SCENARIO" style="padding:4px 8px;">3 · Scenario</button>
+              <button class="btn btn-ghost btn-sm qtab" data-qfilter="CODING" style="padding:4px 8px;">4 · Coding</button>
+              <select id="diffFilter" class="btn btn-ghost btn-sm" style="padding:3px 6px;" title="Filter by difficulty">
+                <option value="ALL">All levels</option><option value="BASIC">Basic</option>
+                <option value="INTERMEDIATE">Intermediate</option><option value="ADVANCED">Advanced</option></select>
               <button class="btn btn-ghost btn-sm" id="prevBtn">◀ Prev</button>
               <span class="small muted" id="navPos"></span>
               <button class="btn btn-ghost btn-sm" id="nextBtn">Next ▶</button></span></h3>
@@ -114,8 +120,7 @@
   const L = window.LIVE, $ = (id) => document.getElementById(id), esc = L.esc;
   let state = {{ state_json|safe }};
   let idx = 0, jitsiApi = null, currentQid = null, qFilter = "ALL", gTimerId = null, gOffsetMs = 0;
-  function fmtTimer(sec, isCoding) {
-    if (!isCoding) return `${sec}s`;
+  function fmtTimer(sec, isCoding) {  // mm:ss for every section (3:00 verbal / 15:00 coding)
     const m = Math.floor(sec / 60), s = sec % 60;
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
@@ -131,7 +136,7 @@
       const rem = Math.max(0, Math.ceil((expMs - (Date.now() + gOffsetMs)) / 1000));
       if (rem <= 0) {
         pill.style.background = "#fee2e2"; pill.style.color = "#991b1b";
-        pill.textContent = `⏱ ${isCoding ? "00:00" : "0s"} (Expired)`;
+        pill.textContent = "⏱ 00:00 (Expired)";
         clearInterval(gTimerId);
       } else {
         pill.style.background = "#fff7ed"; pill.style.color = "#9a3412";
@@ -144,8 +149,13 @@
 
   function byId(qid) { return (state.questions || []).find((q) => q.question_id === qid); }
   function visibleQs() {
-    return (state.questions || []).filter((q) => q.is_selected !== false && (qFilter === "ALL" || (q.question_mode || "VERBAL") === qFilter));
+    return (state.questions || []).filter((q) => q.is_selected !== false
+      && (qFilter === "ALL" || secOf(q) === qFilter)
+      && (dFilter === "ALL" || (q.difficulty || "").toUpperCase() === dFilter));
   }
+  function secOf(q) { return q.section || ((q.question_mode || "VERBAL") === "CODING" ? "CODING" : "VERBAL"); }
+  let dFilter = "ALL";
+  $("diffFilter").onchange = (ev) => { dFilter = ev.target.value; idx = 0; renderGenerated(); };
   function firstPending() { const qs = visibleQs(); const i = qs.findIndex((q) => q.live_status === "PENDING"); return i < 0 ? 0 : i; }
   document.querySelectorAll("[data-qfilter]").forEach((b) => b.onclick = () => {
     qFilter = b.dataset.qfilter;
@@ -167,7 +177,7 @@
     idx = Math.max(0, Math.min(idx, qs.length - 1));
     const q = qs[idx], isCoding = q.question_mode === "CODING", c = q.coding || {};
     $("navPos").textContent = `${idx + 1} / ${qs.length}`;
-    $("gType").textContent = isCoding ? "SECTION B · CODING" : "SECTION A · VERBAL";
+    $("gType").textContent = (q.section_label || (isCoding ? "Coding Questions" : "Verbal Questions")).toUpperCase();
     $("gType").style.background = isCoding ? "#155e75" : "#0f172a";
     $("gNum").textContent = `Q${q.order_index}`;
     $("gDiff").textContent = q.difficulty; $("gDiff").className = "tag " + q.difficulty;
@@ -272,6 +282,7 @@
     catch (e) { L.toast(e.message); renderGenerated(); }
   };
   function closeAndRedirect() {
+    window.__vtabInterviewEnded = true;
     try { jitsiApi && jitsiApi.executeCommand("hangup"); } catch (e) {}
     L.disposeJitsi($("jitsi"));
     $("jitsi").innerHTML = `<div class="ph"><b>Live Ended</b><span>The meeting has been closed. Redirecting to dashboard…</span></div>`;
@@ -289,6 +300,7 @@
 
   // ------------------------------------------------------------- real-time events
   function onEvent(type, d) {
+    L.clockEvent(type, d);
     const q = d.question_id ? byId(d.question_id) : null;
     if (type === "MEETING_STATUS_CHANGED") {
       state.meeting_status = d.status;
@@ -329,16 +341,16 @@
       state.report = d; renderScores();
     }
   }
-  async function rehydrate() { try { state = await L.api("/state"); render(); } catch (e) {} }
+  async function rehydrate() { try { state = await L.api("/state"); L.clockInit(state); render(); } catch (e) {} }
 
   // ------------------------------------------------------------- boot
   window.name = "vtab-screen1-" + {{ session_id|tojson }};
   idx = firstPending();
   if (state.active_question) currentQid = state.active_question.question_id;
   render();
-  const goLive = state.meeting_status === "SCHEDULED"
-    ? L.api("/meeting-status", { method: "POST", body: { status: "LIVE" } }).catch((e) => L.toast(e.message))
-    : Promise.resolve();
+  // Phase 5: opening Screen 1 no longer starts the interview. The server starts the interview clock (LIVE) as soon
+  // as both the recruiter and the candidate have joined the meeting room (presence events).
+  const goLive = Promise.resolve();
   // Recruiter Screen 2 opens simultaneously in a synchronised companion window (once per browser tab session)
   goLive.then(() => {
     const key = "vtab-s2-" + {{ session_id|tojson }};
@@ -354,11 +366,14 @@
       videoMuteStatusChanged: (e) => ctl.video(e.muted),
       videoConferenceJoined: () => L.api("/presence", { method: "POST", body: { state: "joined" } }).catch(() => {}),
       videoConferenceLeft: () => L.api("/presence", { method: "POST", body: { state: "left" } }).catch(() => {}),
-      readyToClose: () => { if (state.meeting_status !== "LIVE_ENDED") $("endBtn").click(); },
+      // Phase 4: an iframe close / hangup never ends the backend session - only "End Interview" (or the proctoring
+      // threshold) does. If Jitsi closes the conference while the interview is still open, rejoin the room.
+      readyToClose: () => { if (state.meeting_status !== "LIVE_ENDED") L.toast("Video connection closed - rejoining the interview room…"); },  // auto-rejoin handled by L.joinOnce
     }, (a) => { jitsiApi = a; });
   } else {
     closeAndRedirect();
   }
+  L.clockInit(state);
   L.connect(onEvent, rehydrate);
 })();
 </script>

@@ -3,6 +3,7 @@
   "jobs": [
     {
       "job_id": "JOB-DATA-ANALYST",
+      "interview_rounds": [{"key": "interview", "name": "Interview", "order": 1, "duration_minutes": 120}],
       "title": "Data Analyst",
       "aliases": ["Data Analyst", "Data Analytics", "Business Data Analyst"],
       "department": "Analytics",
@@ -42,6 +43,7 @@
     },
     {
       "job_id": "JOB-PYTHON-DEV",
+      "interview_rounds": [{"key": "interview", "name": "Interview", "order": 1, "duration_minutes": 120}],
       "title": "Python Developer",
       "aliases": ["Python Developer", "Python Engineer", "Backend Python Developer"],
       "department": "Engineering",
@@ -72,6 +74,7 @@
     },
     {
       "job_id": "JOB-DATA-ENGINEER",
+      "interview_rounds": [{"key": "interview", "name": "Interview", "order": 1, "duration_minutes": 120}],
       "title": "Senior Data Engineer",
       "aliases": ["Senior Data Engineer", "Data Engineer"],
       "department": "Engineering",

@@ -1,13 +1,22 @@
-version: sched-v1
-subject: [VTAB Interview] {confirm_word}: {candidate_name} - {job_title} - {when_short}
+version: sched-v2
+subject: Interview {confirm_title} – Candidate Profile & Resume
 ---
-Interview {confirm_word}.
+Interview {confirm_word}: {candidate_name} - {job_title} - {when_short}
 
+INTERVIEW
 Candidate   : {candidate_name} ({application_ref})
+Email       : {candidate_email}
 Role        : {job_title}
 Round       : {round_name} ({interview_type}, {duration} minutes)
 Date & time : {when}
+Time zone   : {timezone}
 Meet link   : {meet_url}
 Interviewers: {interviewers}
+
+CANDIDATE PROFILE
+{profile_block}
+
+RESUME
+{resume_note}
 
 A Google Calendar invitation has been sent to you. Interview reference: {interview_ref}

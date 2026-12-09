@@ -559,6 +559,9 @@ def close_scheduling_request(ctx: AppContext, s: Session, req: SchedulingRequest
                                                      AdminAvailabilityRequest.status == "PENDING")
               .values(status="SUPERSEDED"))
     cancel_reminders(s, req_id=req.id)
+    from app.scheduling.default_slots import release_reservations
+    release_reservations(s, req_id=req.id, reason=f"request closed: {reason}", statuses=("HELD",),
+                         unbooked_confirmed=True)
     req.close_reason = reason
     if SchedState(req.status) != target:
         sched_transition(s, req, target, reason=reason, actor=actor)

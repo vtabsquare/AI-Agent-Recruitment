@@ -54,8 +54,9 @@ log = get_logger("live_interview")
 LIVE = "LIVE"
 LIVE_ENDED = "LIVE_ENDED"
 SCHEDULED = "SCHEDULED"
-VERBAL_TIMER_SECONDS = 20
-CODING_TIMER_SECONDS = 600  # 10 minutes
+VERBAL_TIMER_SECONDS = 180  # 3 minutes per Verbal / Technical / Scenario question
+INTERVIEW_DURATION_MINUTES = 120  # live interview clock (both-participant start -> 2 h countdown)
+CODING_TIMER_SECONDS = 900  # 15 minutes per Coding question
 
 AUDIT_CATEGORIES = {
     "QUESTION_LAUNCHED": "Questions",
@@ -209,7 +210,7 @@ def provision_live_interview(ctx: AppContext, s: Session, iv: Interview, *, acto
     )
     app = s.get(Application, iv.application_id)
     if app is not None and app.job_id:
-        prepare_live_session_questions(s, sess, job_id=app.job_id)
+        prepare_live_session_questions(s, sess, job_id=app.job_id, ctx=ctx)
     if not sess.meeting_status:
         sess.meeting_status = SCHEDULED
     if iv.previous_interview_id:  # a reschedule: close the old live room so its links stop working
@@ -231,6 +232,10 @@ def recruiter_url_for_interview(ctx: AppContext, s: Session, iv: Interview, emai
 
 # --------------------------------------------------------------------------- service
 _LAST_PROCTOR: dict[str, float] = {}
+
+
+from app.interview.ai_question_gen import CATEGORY_LABELS as _SECTION_LABELS  # noqa: E402
+from app.interview.ai_question_gen import section_of as _section_of  # noqa: E402
 
 
 class LiveInterviewService:
@@ -321,7 +326,7 @@ class LiveInterviewService:
             return rows
         app = s.get(Application, sess.application_id)
         if app is not None and app.job_id:
-            return prepare_live_session_questions(s, sess, job_id=app.job_id)
+            return prepare_live_session_questions(s, sess, job_id=app.job_id, ctx=self.ctx)
         return rows
 
     def _row(self, s: Session, sess: InterviewSession, question_id: str) -> SessionQuestionSet:
@@ -399,6 +404,8 @@ class LiveInterviewService:
             "prompt": "" if (mask_expired and expired) else row.question_text,
             "category": (row.competency or "general").replace("_", " ").title(),
             "difficulty": row.difficulty,
+            "section": _section_of(row),
+            "section_label": _SECTION_LABELS.get(_section_of(row), ""),
             "source_type": row.source_type,
             "question_mode": q_mode,
             "programming_language": getattr(row, "programming_language", None) or ("python" if q_mode == "CODING" else None),
@@ -448,8 +455,9 @@ class LiveInterviewService:
             name, email = "VTAB Recruiter", _recruiter_email(self.ctx, s.get(InterviewRound, sess.interview_round_id))
         else:
             name, email = (cand.full_name or "Candidate") if cand else "Candidate", (cand.email if cand else "")
-        cfg = JitsiIntegrationService(self.ctx.settings).build_join_config(
-            domain=sess.jitsi_domain or self.ctx.settings.jitsi_domain,
+        svc = JitsiIntegrationService(self.ctx.settings)
+        cfg = svc.build_join_config(
+            domain=svc.domain(sess.jitsi_domain),
             room_name=sess.jitsi_room_name,
             room_closed=False,
             display_name=name,
@@ -457,6 +465,7 @@ class LiveInterviewService:
             role="proctor" if role == "recruiter" else "candidate",  # proctor -> moderator JWT
         )
         return {"domain": cfg.domain, "room_name": cfg.room_name, "jwt": cfg.jwt, "display_name": cfg.display_name,
+                "provider": cfg.provider, "api_room": cfg.api_room, "script_url": cfg.script_url,
                 "email": email, "moderator": role == "recruiter",
                 "start_audio_muted": True, "start_video_muted": True, "disable_initial_gum": True}
 
@@ -491,6 +500,8 @@ class LiveInterviewService:
             "scheduled_end": _iso(iv.end_utc) if iv else None,
             "live_started_at": _iso(sess.live_started_at),
             "live_ended_at": _iso(sess.live_ended_at),
+            "clock": self.clock(sess),
+            "participants": self.presence(s, sess),
             "jitsi": self._jitsi(s, sess, role=role),
             "active_question": active_d,
             "tab_switch_count": sess.tab_switch_count or 0,
@@ -539,6 +550,39 @@ class LiveInterviewService:
         return base
 
     # ------------------------------------------------------------------ meeting lifecycle
+    # ------------------------------------------------------------------ Phase 5: both-participant clock
+    def _requires_both(self) -> bool:
+        return bool(getattr(self.ctx.settings, "live_timer_requires_both_participants", True))
+
+    def presence(self, s: Session, sess: InterviewSession) -> dict:
+        parts = s.scalars(select(InterviewParticipant).where(InterviewParticipant.interview_session_id == sess.id)).all()
+        return {"recruiter": any(p.role == "RECRUITER" and p.is_present for p in parts),
+                "candidate": any(p.role == "CANDIDATE" and p.is_present for p in parts)}
+
+    def duration_minutes(self) -> int:
+        return int(getattr(self.ctx.settings, "interview_duration_minutes", 0) or INTERVIEW_DURATION_MINUTES)
+
+    def clock(self, sess: InterviewSession) -> dict:
+        """Server-authoritative interview countdown (persisted ``live_started_at``; refresh never resets it)."""
+        dur = self.duration_minutes() * 60
+        started = sess.live_started_at
+        ends = started + timedelta(seconds=dur) if started else None
+        now = _utcnow()
+        return {"duration_minutes": self.duration_minutes(), "live_started_at": _iso(started),
+                "ends_at": _iso(ends), "server_now": _iso(now), "running": bool(started) and sess.meeting_status == LIVE,
+                "remaining_seconds": (max(0, int((ends - now).total_seconds())) if ends else dur),
+                "time_up": bool(ends and now >= ends)}
+
+    def _start_live(self, s: Session, sess: InterviewSession, *, actor: str, reason: str) -> None:
+        sess.meeting_status = LIVE
+        sess.live_started_at = sess.live_started_at or _utcnow()
+        sess.started_at = sess.started_at or _utcnow()
+        self._walk_state(s, sess, IS.INTERVIEW_IN_PROGRESS, actor=actor)
+        self._audit(s, sess, "MEETING_STARTED", actor=actor, actor_role="SYSTEM" if actor.startswith("system") else "RECRUITER",
+                    details={"status": LIVE, "reason": reason})
+        self._emit("MEETING_STATUS_CHANGED", {"status": LIVE, "timestamp": _iso(sess.live_started_at),
+                                              "live_started_at": _iso(sess.live_started_at), **self.clock(sess)})
+
     def set_meeting_status(self, s: Session, sess: InterviewSession, status: str, *, actor: str) -> dict:
         status = (status or "").strip().upper()
         if status not in {LIVE, LIVE_ENDED}:
@@ -548,13 +592,14 @@ class LiveInterviewService:
         if sess.meeting_status == LIVE_ENDED or sess.jitsi_room_closed:
             raise PermissionError("This interview has ended and cannot go live again.")
         if sess.meeting_status != LIVE:
-            sess.meeting_status = LIVE
-            sess.live_started_at = sess.live_started_at or _utcnow()
-            sess.started_at = sess.started_at or _utcnow()
-            self._walk_state(s, sess, IS.INTERVIEW_IN_PROGRESS, actor=actor)
-            self._audit(s, sess, "MEETING_STARTED", actor=actor, actor_role="RECRUITER", details={"status": LIVE})
-            self._emit("MEETING_STATUS_CHANGED", {"status": LIVE, "timestamp": _iso(sess.live_started_at)})
-        return {"meeting_status": sess.meeting_status}
+            if self._requires_both():
+                here = self.presence(s, sess)
+                if not (here["recruiter"] and here["candidate"]):
+                    # Phase 5: never start the interview clock for a lone participant
+                    return {"meeting_status": sess.meeting_status or SCHEDULED, "waiting_for":
+                            [k for k, v in here.items() if not v], "clock": self.clock(sess)}
+            self._start_live(s, sess, actor=actor, reason="recruiter")
+        return {"meeting_status": sess.meeting_status, "clock": self.clock(sess)}
 
     def record_presence(self, s: Session, sess: InterviewSession, *, role: str, state: str, actor: str) -> dict:
         joined = (state or "").lower() in {"joined", "join", "present"}
@@ -590,8 +635,16 @@ class LiveInterviewService:
             return {"present": joined, "deduped": True}
         self._audit(s, sess, "PARTICIPANT_JOINED" if joined else "PARTICIPANT_LEFT", actor=actor,
                     actor_role=role.upper())
-        self._emit("PARTICIPANT_PRESENCE", {"role": role, "present": joined, "timestamp": _iso(_utcnow())})
-        return {"present": joined}
+        here = self.presence(s, sess)
+        self._emit("PARTICIPANT_PRESENCE", {"role": role, "present": joined, "timestamp": _iso(_utcnow()),
+                                            "participants": here})
+        if (joined and self._requires_both() and here["recruiter"] and here["candidate"]
+                and sess.meeting_status not in (LIVE, LIVE_ENDED) and not sess.jitsi_room_closed):
+            self._start_live(s, sess, actor="system:both_participants_present", reason="both_participants_present")
+        if not self._requires_both():
+            return {"present": joined}
+        return {"present": joined, "participants": here, "meeting_status": sess.meeting_status or SCHEDULED,
+                "clock": self.clock(sess)}
 
     def raise_hand(self, s: Session, sess: InterviewSession, *, role: str, raised: bool, actor: str) -> dict:
         self._audit(s, sess, "HAND_RAISED" if raised else "HAND_LOWERED", actor=actor, actor_role=role.upper())
@@ -606,8 +659,15 @@ class LiveInterviewService:
         if s.scalar(select(InterviewAnswer.id).where(InterviewAnswer.interview_session_id == sess.id,
                                                      InterviewAnswer.question_id == question_id)):
             raise ValueError("The candidate has already answered this question.")
+        clk = self.clock(sess)
+        if clk["live_started_at"] and clk["remaining_seconds"] <= 0:
+            raise PermissionError(f"The {self.duration_minutes()}-minute interview time is over. "
+                                  "Please click End Interview to complete the session.")
         if sess.meeting_status != LIVE:
             self.set_meeting_status(s, sess, LIVE, actor=actor)
+            if sess.meeting_status != LIVE:
+                raise PermissionError("The interview starts when both the recruiter and the candidate have joined "
+                                      "the meeting room.")
         now = _utcnow()
         q_mode = getattr(row, "question_mode", "VERBAL") or "VERBAL"
         dur = CODING_TIMER_SECONDS if q_mode == "CODING" else VERBAL_TIMER_SECONDS

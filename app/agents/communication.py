@@ -5,6 +5,7 @@ inside the same DB transaction as the state change that caused it (transactional
 """
 from __future__ import annotations
 
+import html
 import re
 import string
 from datetime import timedelta
@@ -19,7 +20,9 @@ from sqlalchemy.orm import Session
 
 from app.config import Mode
 from app.context import AppContext
-from app.db.models import Application, ConversationContext, EmailMessage, EmailOutbox, new_id, utcnow
+from app.db.models import (
+    Application, Candidate, ConversationContext, EmailMessage, EmailOutbox, EmailThread, JobOpening, new_id, utcnow,
+)
 from app.domain.schemas import OutgoingEmail
 from app.domain.states import AppState
 from app.integrations.mail_base import MailAuthError, MailPermanentError
@@ -32,6 +35,7 @@ log = get_logger("communication")
 
 CANDIDATE_CATEGORIES = {"CANDIDATE_OUTCOME", "CANDIDATE_INFO", "CANDIDATE_REQUEST", "CANDIDATE_SCHEDULING",
                         "CANDIDATE_ONBOARDING"}
+RECRUITER_CATEGORIES = {"APPROVAL", "SCHEDULING_ADMIN", "INTERVIEWER", "EVALUATION"}
 
 # Phase 2: other modules register follow-up actions that run in the SAME transaction that marks an
 # outbox row SENT (e.g. "interview confirmation delivered" -> INTERVIEW_SCHEDULED).
@@ -96,6 +100,88 @@ def safe_name(name: str | None) -> str:
     return clean[:80] or "Candidate"
 
 
+def _append_ref(refs: str, msg_id: str, root: str = "") -> str:
+    tokens = [t for t in (refs or "").split() if t]
+    if msg_id and msg_id not in tokens:
+        tokens.append(msg_id)
+    joined = " ".join(tokens)
+    if len(joined) > 1900 and len(tokens) > 2:
+        head = tokens[0] if not root else root
+        tail: list[str] = []
+        budget = 1880 - len(head)
+        for t in reversed(tokens[1:]):
+            if len(t) + 1 <= budget:
+                tail.append(t)
+                budget -= len(t) + 1
+            else:
+                break
+        joined = " ".join([head] + list(reversed(tail)))
+    return joined
+
+
+def _canonical_thread_subject(s: Session, application: Application) -> str:
+    cand = s.get(Candidate, application.candidate_id) if application.candidate_id else None
+    snap = application.profile_snapshot if isinstance(application.profile_snapshot, dict) else {}
+    prof = snap.get("profile") if isinstance(snap.get("profile"), dict) else {}
+    inbound = s.scalar(
+        select(EmailMessage).where(EmailMessage.application_id == application.id, EmailMessage.direction == "IN")
+        .order_by(EmailMessage.received_at.asc(), EmailMessage.id.asc())
+    )
+    cand_name = (
+        (cand.full_name if cand and cand.full_name else None)
+        or prof.get("name")
+        or (inbound.from_name if inbound and inbound.from_name else None)
+        or (application.reply_to_addr.split("@")[0] if application.reply_to_addr else "Candidate")
+    )
+    job = s.get(JobOpening, application.job_id) if application.job_id else None
+    role_title = (job.title if job and job.title else None) or snap.get("role_title")
+    if not role_title and inbound and inbound.subject:
+        subj_l = inbound.subject.lower()
+        for j in s.scalars(select(JobOpening)).all():
+            if j.title and j.title.lower() in subj_l:
+                role_title = j.title
+                break
+    role_title = role_title or "Recruitment"
+    return f"Recruitment Process – {safe_name(cand_name)} – {role_title}"[:240]
+
+
+def _get_or_create_thread(s: Session, application: Application, role_scope: str, to_addr: str) -> EmailThread:
+    eth = s.scalar(select(EmailThread).where(
+        EmailThread.application_id == application.id,
+        EmailThread.role_scope == role_scope,
+        EmailThread.recipient_email == to_addr,
+    ))
+    if eth is not None:
+        return eth
+    provider_thread_id, root_id, last_id, refs = None, "", "", ""
+    if role_scope == "CANDIDATE":
+        inbound = s.scalar(
+            select(EmailMessage).where(EmailMessage.application_id == application.id, EmailMessage.direction == "IN")
+            .order_by(EmailMessage.received_at.desc(), EmailMessage.id.desc())
+        )
+        if inbound is not None:
+            provider_thread_id = inbound.thread_id
+            root_id = inbound.rfc822_message_id or ""
+            last_id = inbound.rfc822_message_id or ""
+            refs = _append_ref(inbound.references, inbound.rfc822_message_id)
+    eth = EmailThread(
+        id=new_id("ETH"),
+        application_id=application.id,
+        candidate_id=application.candidate_id,
+        recruiter_id=(to_addr if role_scope == "RECRUITER" else None),
+        role_scope=role_scope,
+        recipient_email=to_addr,
+        subject=_canonical_thread_subject(s, application),
+        provider_thread_id=provider_thread_id,
+        root_message_id=root_id,
+        last_message_id=last_id,
+        references=refs,
+    )
+    s.add(eth)
+    s.flush()
+    return eth
+
+
 def thread_info(s: Session, application_id: str | None, fallback_email: EmailMessage | None = None):
     """Reply in the candidate's latest inbound thread to keep Gmail threading intact."""
     em = fallback_email
@@ -148,7 +234,8 @@ def enqueue_email(
     allow_self_scheduling_mail = (
         to_addr in st.scheduling_admins
         and (
-            (template_key == "sched_admin_availability" and category == "SCHEDULING_ADMIN")
+            (template_key in {"sched_admin_availability", "sched_admin_candidate_selected"}
+             and category == "SCHEDULING_ADMIN")
             or (
                 template_key in {
                     "sched_interviewer_confirmation",
@@ -187,23 +274,52 @@ def enqueue_email(
     else:
         version, subject, body = render(st.templates_dir, template_key, variables)
         body_html = render_html(st.templates_dir, template_key, variables)
+    domain = st.mailbox.split("@")[-1]
+    rfc_msg_id = make_msgid(domain=domain)
+    email_thread_id: str | None = None
+    role_scope = (
+        "CANDIDATE" if category in CANDIDATE_CATEGORIES
+        else ("RECRUITER" if category in RECRUITER_CATEGORIES else None)
+    )
     thread_id, in_reply_to, refs = (None, "", "")
     if reply_to is not None and not use_application_thread:
         thread_id, in_reply_to, refs = thread_info(s, None, reply_to)
+    elif application is not None and role_scope is not None:
+        eth = _get_or_create_thread(s, application, role_scope, to_addr)
+        email_thread_id = eth.id
+        thread_id = eth.provider_thread_id
+        in_reply_to = eth.last_message_id or ""
+        refs = eth.references or ""
+        if not eth.root_message_id:
+            eth.root_message_id = rfc_msg_id
+        eth.last_message_id = rfc_msg_id
+        eth.references = _append_ref(eth.references, rfc_msg_id, root=eth.root_message_id)
+        if st.email_thread_unify_subject:
+            stage_label = subject
+            subject = (f"Re: {eth.subject}" if in_reply_to else eth.subject)[:250]
+            if stage_label and not body.startswith(f"[{stage_label}]"):
+                body = f"[{stage_label}]\n\n{body}"
+            if body_html and stage_label:
+                stage_banner = (
+                    '<p style="margin:0 0 10px 0;font-size:13px;font-weight:600;color:#475569;">'
+                    f"{html.escape(stage_label)}</p>"
+                )
+                body_html = f"{stage_banner}{body_html}"
     elif application is not None and category in CANDIDATE_CATEGORIES:
         thread_id, in_reply_to, refs = thread_info(s, application.id, reply_to)
     elif reply_to is not None:
         thread_id, in_reply_to, refs = thread_info(s, None, reply_to)
 
-    domain = st.mailbox.split("@")[-1]
     row = EmailOutbox(
         id=new_id("OUT"), idempotency_key=idempotency_key, category=category, template_key=template_key,
         template_version=version, application_id=application.id if application else None, to_addr=to_addr,
         subject=subject, body_text=body, body_html=body_html, thread_id=thread_id, in_reply_to=in_reply_to, references=refs,
-        rfc822_message_id=make_msgid(domain=domain), max_attempts=st.outbox_max_attempts,
+        rfc822_message_id=rfc_msg_id, max_attempts=st.outbox_max_attempts,
         on_sent_action=on_sent_action, approval_request_id=approval_request_id,
         scheduling_request_id=scheduling_request_id,
         attachment_paths=list(attachments) if attachments else None,
+        candidate_id=application.candidate_id if application else None,
+        email_thread_id=email_thread_id,
         correlation_id=correlation_id_var.get() if correlation_id_var.get() != "-" else "",
     )
     s.add(row)
@@ -342,6 +458,10 @@ def _dispatch_one(ctx: AppContext, oid: str) -> bool:
                         declared_mime=item.get("mime") or "application/pdf",
                         data=data,
                     ))
+            if row.email_thread_id and not row.thread_id:
+                eth = s.get(EmailThread, row.email_thread_id)
+                if eth and eth.provider_thread_id:
+                    row.thread_id = eth.provider_thread_id
             out = OutgoingEmail(to_addr=row.to_addr, subject=row.subject, body_text=row.body_text,
                                 body_html=row.body_html or "",
                                 rfc822_message_id=row.rfc822_message_id, thread_id=row.thread_id,
@@ -406,6 +526,12 @@ def _mark_sent(s: Session, ctx: AppContext, r: EmailOutbox, provider_message_id:
     r.sent_at = utcnow()
     r.provider_message_id = provider_message_id
     thread = thread_id or r.thread_id
+    if thread and not r.thread_id:
+        r.thread_id = thread
+    if r.email_thread_id and thread:
+        eth = s.get(EmailThread, r.email_thread_id)
+        if eth and not eth.provider_thread_id:
+            eth.provider_thread_id = thread
     em = EmailMessage(direction="OUT", provider_message_id=f"out:{provider_message_id}:{r.id}",
                       rfc822_message_id=r.rfc822_message_id, thread_id=thread, in_reply_to=r.in_reply_to,
                       references=r.references, from_addr=ctx.settings.mailbox, to_addrs=[r.to_addr],

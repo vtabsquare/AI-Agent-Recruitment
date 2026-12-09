@@ -1,6 +1,7 @@
 """FastAPI web interface: Standardized Email-Based Recruitment Dashboard & Admin Role KB."""
 from __future__ import annotations
 
+import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -414,7 +415,42 @@ def _scheduling_view(s, app_id: str) -> dict[str, Any] | None:
                         "interviewers": r.interviewers, "coordinator": r.coordinator,
                         "duration": r.duration_minutes, "type": r.interview_type, "tz": r.timezone}
                        for r in sc["rounds"]],
-            "requests": reqs, "offers": offers, "interviews": interviews, "events": events, "latest_pref": latest_pref}
+            "requests": reqs, "offers": offers, "interviews": interviews, "events": events, "latest_pref": latest_pref,
+            "pending_selection": _pending_selection(s, app_id),
+            "has_scheduled": any(iv.status == "SCHEDULED" for iv in sc["interviews"]),
+            "round_tz": sc["rounds"][0].timezone if sc["rounds"] else ""}
+
+
+def _pending_selection(s, app_id: str) -> dict | None:
+    from app.scheduling.default_slots import pending_selection
+    return pending_selection(s, app_id)
+
+
+def _slot_ui(ctx: AppContext, s, rnd, app_obj, day: str | None = None) -> dict | None:
+    """Calendar date picker payload: default daily slots of ``day`` with live cross-application availability."""
+    if rnd is None:
+        return None
+    from app.scheduling.default_slots import SchedulingError as _SE, availability
+    try:
+        return availability(ctx, s, rnd, day or None, for_application_id=app_obj.id if app_obj else None)
+    except _SE:
+        return availability(ctx, s, rnd, None, for_application_id=app_obj.id if app_obj else None)
+
+
+def _offer_options(s, offer, disp_tz) -> list[dict]:
+    """Candidate-facing slot options; default slots are labelled Morning / Afternoon."""
+    from app.db.models import AdminAvailabilitySlot
+    from app.scheduling.timeutil import fmt_range
+    out = []
+    for opt in (offer.options or []):
+        sl = s.get(AdminAvailabilitySlot, opt["slot_id"])
+        if not sl:
+            continue
+        src = sl.source_text or ""
+        kind = src.split(":")[1].title() if src.startswith("DEFAULT:") and src.count(":") >= 2 else ""
+        out.append({"n": opt["n"], "slot_id": sl.id, "kind": kind,
+                    "label": (f"{kind} – " if kind else "") + fmt_range(sl.start_utc, sl.end_utc, disp_tz)})
+    return out
 
 
 def _format_candidate_pref(pref: dict | None, fallback_tz: str = "Asia/Kolkata", request_id: str = "") -> dict | None:
@@ -893,6 +929,9 @@ def create_app(
         return RedirectResponse(url=f"/dashboard/{app_id}?msg={quote_plus(msg)}", status_code=303)
 
     def _delete_one_application(s, app_id: str, actor: str) -> str | None:
+        from sqlalchemy import delete as sql_delete
+        from app.db import models as m
+
         app_obj = s.get(Application, app_id)
         if not app_obj:
             return None
@@ -911,38 +950,71 @@ def create_app(
                     )
                 )
                 if not shared:
-                    ctx.storage.delete(d.storage_path)
-            s.delete(d)
+                    try:
+                        ctx.storage.delete(d.storage_path)
+                    except Exception as exc:
+                        log.warning("Could not delete storage object %s for %s: %s", d.storage_path, app_id, exc)
+        if docs:
+            s.execute(sql_delete(CandidateDocument).where(CandidateDocument.application_id == app_id))
 
-        for sr in s.scalars(select(ScreeningResult).where(ScreeningResult.application_id == app_id)).all():
-            s.delete(sr)
-        for ap in s.scalars(select(ApprovalRequest).where(ApprovalRequest.application_id == app_id)).all():
-            s.delete(ap)
-        for cc in s.scalars(select(ConversationContext).where(ConversationContext.application_id == app_id)).all():
-            s.delete(cc)
-        for ob in s.scalars(select(EmailOutbox).where(EmailOutbox.application_id == app_id)).all():
-            s.delete(ob)
-        for t in s.scalars(select(AgentTask).where(AgentTask.application_id == app_id)).all():
-            s.delete(t)
+        for cls in (ScreeningResult, ApprovalRequest, ConversationContext, EmailOutbox, AgentTask, m.EmailThread):
+            s.execute(sql_delete(cls).where(cls.application_id == app_id))
+
+        # Phase 4 (Onboarding, Admin Decisions, Evaluation Runs, Recovery) -> Phase 3 (Interview Sessions)
+        onb_req_ids = list(s.scalars(select(m.OnboardingRequest.id).where(m.OnboardingRequest.application_id == app_id)).all())
+        if onb_req_ids:
+            for cls in (m.OnboardingReminder, m.OnboardingResponse):
+                s.execute(sql_delete(cls).where(cls.onboarding_request_id.in_(onb_req_ids)))
+            s.execute(sql_delete(m.OnboardingRequest).where(m.OnboardingRequest.id.in_(onb_req_ids)))
+
+        dec_req_ids = list(s.scalars(select(m.AdminDecisionRequest.id).where(m.AdminDecisionRequest.application_id == app_id)).all())
+        if dec_req_ids:
+            s.execute(sql_delete(m.AdminDecision).where(m.AdminDecision.decision_request_id.in_(dec_req_ids)))
+            s.execute(sql_delete(m.AdminDecisionRequest).where(m.AdminDecisionRequest.id.in_(dec_req_ids)))
+
+        eval_run_ids = list(s.scalars(select(m.EvaluationRun.id).where(m.EvaluationRun.application_id == app_id)).all())
+        if eval_run_ids:
+            for cls in (m.EvaluationReport, m.EvaluationCriteriaResult):
+                s.execute(sql_delete(cls).where(cls.evaluation_run_id.in_(eval_run_ids)))
+            s.execute(sql_delete(m.EvaluationRun).where(m.EvaluationRun.id.in_(eval_run_ids)))
+
+        inc_ids = list(s.scalars(select(m.RecoveryIncident.id).where(m.RecoveryIncident.application_id == app_id)).all())
+        if inc_ids:
+            for cls in (m.AdminAlert, m.RecoveryAttempt):
+                s.execute(sql_delete(cls).where(cls.incident_id.in_(inc_ids)))
+            s.execute(sql_delete(m.RecoveryIncident).where(m.RecoveryIncident.id.in_(inc_ids)))
+
+        s.execute(sql_delete(m.CandidateQuestionSetSelection).where(m.CandidateQuestionSetSelection.application_id == app_id))
+        sess_ids = list(s.scalars(select(m.InterviewSession.id).where(m.InterviewSession.application_id == app_id)).all())
+        if sess_ids:
+            run_ids = list(s.scalars(select(m.CodeExecutionRun.id).where(m.CodeExecutionRun.interview_session_id.in_(sess_ids))).all())
+            if run_ids:
+                s.execute(sql_delete(m.CodeTestResult).where(m.CodeTestResult.run_id.in_(run_ids)))
+            for cls in (
+                m.CodeExecutionRun, m.CodingSubmission, m.InterviewAnswer, m.InterviewArtifact,
+                m.InterviewAuditEvent, m.InterviewConsent, m.InterviewDeviceCheck,
+                m.InterviewParticipant, m.InterviewQuestionEvent, m.InterviewReport,
+                m.ProctorIncident, m.ProctorSession, m.RecordingArtifact, m.SandboxSession,
+                m.SessionCodingTask, m.SessionQuestionSet, m.TranscriptSegment,
+            ):
+                s.execute(sql_delete(cls).where(cls.interview_session_id.in_(sess_ids)))
+            s.execute(sql_delete(m.InterviewSession).where(m.InterviewSession.id.in_(sess_ids)))
+
         from app.scheduling.agent import purge_application_scheduling
         purge_application_scheduling(ctx, s, app_id)
 
-        ems = s.scalars(select(EmailMessage).where(EmailMessage.application_id == app_id)).all()
-        for em in ems:
-            for att in s.scalars(select(EmailAttachment).where(EmailAttachment.email_message_id == em.id)).all():
-                s.delete(att)
-            s.delete(em)
+        em_ids = list(s.scalars(select(EmailMessage.id).where(EmailMessage.application_id == app_id)).all())
+        if em_ids:
+            s.execute(sql_delete(EmailAttachment).where(EmailAttachment.email_message_id.in_(em_ids)))
+            s.execute(sql_delete(EmailMessage).where(EmailMessage.id.in_(em_ids)))
 
         cand_id = app_obj.candidate_id
-        s.delete(app_obj)
-        s.flush()
+        s.execute(sql_delete(Application).where(Application.id == app_id))
 
         if cand_id:
             other_apps = s.scalar(select(Application.id).where(Application.candidate_id == cand_id))
             if not other_apps:
-                cand_row = s.get(Candidate, cand_id)
-                if cand_row:
-                    s.delete(cand_row)
+                s.execute(sql_delete(Candidate).where(Candidate.id == cand_id))
 
         record_event(
             s,
@@ -952,13 +1024,15 @@ def create_app(
             actor=actor,
             payload={"candidate_name": cand_name, "candidate_email": cand_email, "application_id": app_id},
         )
-        emit_activity("DASHBOARD", "Candidate Record Deleted", "WARNING",
-                      level="WARNING", app_id=app_id, candidate=cand_name)
+        emit_activity("DASHBOARD", "Candidate Record Deleted", "INFO",
+                      level="INFO", app_id=app_id, candidate=cand_name)
         return cand_name
 
     @app.post("/dashboard/bulk-delete")
     async def bulk_delete_candidates(request: Request) -> RedirectResponse:
         from urllib.parse import quote_plus
+        from starlette.concurrency import run_in_threadpool
+
         form = await request.form()
         reviewer = str(form.get("reviewer") or "")
         app_ids = [str(x).strip() for x in form.getlist("app_ids") if str(x).strip()]
@@ -972,11 +1046,16 @@ def create_app(
             )
         if not app_ids:
             return RedirectResponse(url="/dashboard?err=No+candidates+selected.", status_code=303)
-        deleted = 0
-        with ctx.db.session() as s:
-            for aid in dict.fromkeys(app_ids):
-                if _delete_one_application(s, aid, actor) is not None:
-                    deleted += 1
+
+        def _do_bulk() -> int:
+            cnt = 0
+            with ctx.db.session() as s:
+                for aid in dict.fromkeys(app_ids):
+                    if _delete_one_application(s, aid, actor) is not None:
+                        cnt += 1
+            return cnt
+
+        deleted = await run_in_threadpool(_do_bulk)
         return RedirectResponse(
             url=f"/dashboard?msg={quote_plus(f'Deleted {deleted} selected candidate record(s).')}",
             status_code=303,
@@ -1466,6 +1545,8 @@ def create_app(
                                         message="You are not an authorized scheduling admin."),
                     status_code=403,
                 )
+            if aar.purpose == "CANDIDATE_SELECTION":
+                return RedirectResponse(url=f"/scheduling/admin/confirm?token={token}", status_code=303)
             if utcnow() > aar.expires_at:
                 return HTMLResponse(
                     _approval_html_page(ok=False, title="Link Expired",
@@ -1504,6 +1585,7 @@ def create_app(
                     "working_hours": ctx.settings.working_hours,
                     "preference_block": pref_block,
                     "candidate_pref": candidate_pref,
+                    "slot_ui": _slot_ui(ctx, s, rnd, app_obj, request.query_params.get("date")),
                     "form_vals": {},
                     "option_errors": {},
                     "error": "",
@@ -1601,6 +1683,7 @@ def create_app(
                         "working_hours": ctx.settings.working_hours,
                         "preference_block": pref_block,
                         "candidate_pref": candidate_pref,
+                        "slot_ui": _slot_ui(ctx, s, rnd, app_obj, form_vals.get("slot_date")),
                         "form_vals": form_vals,
                         "option_errors": opt_errs or {},
                         "error": err,
@@ -1608,6 +1691,33 @@ def create_app(
                         "status_label": "",
                     },
                     status_code=400,
+                )
+
+            if aar.purpose == "CANDIDATE_SELECTION":
+                return RedirectResponse(url=f"/scheduling/admin/confirm?token={token}", status_code=303)
+            if form_vals.get("mode") == "default_slots":
+                from app.scheduling.default_slots import SchedulingError as _SE, send_default_slots
+                keys = [str(v) for v in form.getlist("slot_keys")]
+                if not form_vals.get("slot_date"):
+                    return _rerender("Please pick an interview date in the calendar.", {"slots": "Pick a date."})
+                if not keys:
+                    return _rerender("Select at least one available slot to send.", {"slots": "Select a slot."})
+                try:
+                    send_default_slots(ctx, s, req, form_vals["slot_date"], keys, actor=aar.admin_email, aar=aar)
+                except _SE as exc:
+                    return _rerender(str(exc), {"slots": str(exc)})
+                return templates.TemplateResponse(
+                    request,
+                    "scheduling_admin.html",
+                    {
+                        "token": token,
+                        "candidate_name": cand_name,
+                        "job_title": job.title if job else "Role",
+                        "form_vals": {},
+                        "error": "",
+                        "success": f"Interview slots for {form_vals['slot_date']} have been sent to {cand_name}.",
+                        "status_label": "AWAITING_CANDIDATE_SELECTION",
+                    },
                 )
 
             none_avail = form_vals.get("none_available") == "1"
@@ -1748,6 +1858,88 @@ def create_app(
                 },
             )
 
+    def _aar_from_token(s, token: str):
+        from app.db.models import AdminAvailabilityRequest
+        from app.scheduling.parsing import token_hash as sched_tok_hash, verify_sched_token
+        aar_id = verify_sched_token(ctx.settings.approval_secret, token)
+        aar = s.get(AdminAvailabilityRequest, aar_id) if aar_id else None
+        if aar is None or aar.token_hash != sched_tok_hash(token) \
+                or aar.admin_email not in ctx.settings.scheduling_admins:
+            return None
+        return aar
+
+    @app.get("/scheduling/admin/slots")
+    def admin_scheduling_slots(token: str = "", date: str = ""):
+        """Live default-slot availability for the recruiter's calendar date picker (token-authorised)."""
+        from app.db.models import InterviewRound, SchedulingRequest
+        with ctx.db.session() as s:
+            aar = _aar_from_token(s, token)
+            if aar is None:
+                return JSONResponse({"detail": "invalid scheduling link"}, status_code=403)
+            req = s.get(SchedulingRequest, aar.scheduling_request_id)
+            rnd = s.get(InterviewRound, req.interview_round_id)
+            return JSONResponse(_slot_ui(ctx, s, rnd, s.get(Application, aar.application_id), date))
+
+    def _confirm_page(request: Request, s, aar, *, token: str, error: str = "", success: str = "",
+                      status_code: int = 200):
+        from app.db.models import InterviewRound, SchedulingRequest
+        from app.scheduling.default_slots import pending_selection
+        req = s.get(SchedulingRequest, aar.scheduling_request_id)
+        app_obj = s.get(Application, aar.application_id)
+        rnd = s.get(InterviewRound, req.interview_round_id)
+        job = s.get(JobOpening, app_obj.job_id) if app_obj.job_id else None
+        cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+        return templates.TemplateResponse(request, "scheduling_confirm.html", {
+            "token": token,
+            "candidate_name": safe_name(cand.full_name if cand else None),
+            "candidate_email": app_obj.reply_to_addr or "", "job_title": job.title if job else "Role",
+            "round_name": rnd.name, "request_ref": req.id, "application_id": app_obj.id,
+            "selection": pending_selection(s, app_obj.id), "aar_status": aar.status,
+            "error": error, "success": success,
+        }, status_code=status_code)
+
+    @app.get("/scheduling/admin/confirm", response_class=HTMLResponse)
+    def admin_confirm_page(request: Request, token: str = ""):
+        with ctx.db.session() as s:
+            aar = _aar_from_token(s, token)
+            if aar is None or aar.purpose != "CANDIDATE_SELECTION":
+                return HTMLResponse(_approval_html_page(ok=False, title="Invalid Confirmation Link",
+                                                        message="This confirmation link is invalid."), status_code=403)
+            resp = _confirm_page(request, s, aar, token=token)
+            resp.set_cookie("vtab_recruiter_session",
+                            _sign_role_cookie(ctx.settings.approval_secret, "recruiter", aar.admin_email),
+                            httponly=True, samesite="lax", max_age=3600 * 12)
+            return resp
+
+    @app.post("/scheduling/admin/confirm", response_class=HTMLResponse)
+    async def admin_confirm_submit(request: Request):
+        from app.db.models import SchedulingRequest
+        from app.scheduling.default_slots import SchedulingError as _SE, confirm_interview, decline_selection
+        form = await request.form()
+        token, action = str(form.get("token", "")), str(form.get("action", ""))
+        with ctx.db.session() as s:
+            aar = _aar_from_token(s, token)
+            if aar is None or aar.purpose != "CANDIDATE_SELECTION":
+                return HTMLResponse(_approval_html_page(ok=False, title="Invalid Confirmation Link",
+                                                        message="This confirmation link is invalid."), status_code=403)
+            if aar.status != "PENDING":
+                return _confirm_page(request, s, aar, token=token, error=f"This request has already been handled ({aar.status}).",
+                                     status_code=409)
+            req = s.get(SchedulingRequest, aar.scheduling_request_id)
+            try:
+                if action == "confirm":
+                    iv = confirm_interview(ctx, s, req, actor=aar.admin_email)
+                    msg = ("Interview confirmed. The slot is permanently reserved and confirmation emails have been "
+                           "sent to the candidate and the recruiter." + (f" Interview ID: {iv.id}" if iv else ""))
+                elif action == "decline":
+                    decline_selection(ctx, s, req, actor=aar.admin_email, reason=str(form.get("reason", "")))
+                    msg = "The slot was released. Pick another date to send fresh interview slots to the candidate."
+                else:
+                    return _confirm_page(request, s, aar, token=token, error="Unknown action.", status_code=400)
+            except _SE as exc:
+                return _confirm_page(request, s, aar, token=token, error=str(exc), status_code=409)
+            return _confirm_page(request, s, aar, token=token, success=msg)
+
     @app.get("/scheduling/candidate", response_class=HTMLResponse)
     def candidate_scheduling_page(request: Request, token: str = ""):
         from app.db.models import AdminAvailabilitySlot, CandidateSlotOffer, InterviewRound, SchedulingRequest
@@ -1816,11 +2008,7 @@ def create_app(
             cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
             disp_tz = resolve_tz(offer.display_timezone) or round_tz(rnd)
             exp_local = utc_to_local(offer.expires_at, disp_tz)
-            options_list = []
-            for opt in (offer.options or []):
-                sl = s.get(AdminAvailabilitySlot, opt["slot_id"])
-                if sl:
-                    options_list.append({"n": opt["n"], "slot_id": sl.id, "label": fmt_range(sl.start_utc, sl.end_utc, disp_tz)})
+            options_list = _offer_options(s, offer, disp_tz)
             intro = (
                 "The Admin has provided the following interview availability. Please select your preferred slot."
                 if options_list else
@@ -1840,6 +2028,7 @@ def create_app(
                     "expires_at": f"{exp_local:%a %d %b %Y %H:%M} {exp_local.tzname()}",
                     "intro": intro,
                     "options_list": options_list,
+                    "yes_no": bool(ctx.settings.scheduling_recruiter_confirmation and options_list),
                     "selected_val": "",
                     "form_vals": {},
                     "error": "",
@@ -1925,11 +2114,8 @@ def create_app(
             cand_name = safe_name(cand.full_name if cand else None)
             disp_tz = resolve_tz(offer.display_timezone) or round_tz(rnd)
             exp_local = utc_to_local(offer.expires_at, disp_tz)
-            options_list = []
-            for opt in (offer.options or []):
-                sl = s.get(AdminAvailabilitySlot, opt["slot_id"])
-                if sl:
-                    options_list.append({"n": opt["n"], "slot_id": sl.id, "label": fmt_range(sl.start_utc, sl.end_utc, disp_tz)})
+            options_list = _offer_options(s, offer, disp_tz)
+            yes_no = bool(ctx.settings.scheduling_recruiter_confirmation and options_list)
 
             def _rerender(err: str):
                 return templates.TemplateResponse(
@@ -1946,6 +2132,7 @@ def create_app(
                         "expires_at": f"{exp_local:%a %d %b %Y %H:%M} {exp_local.tzname()}",
                         "intro": "Please select your preferred interview slot.",
                         "options_list": options_list,
+                        "yes_no": yes_no,
                         "selected_val": selection,
                         "form_vals": form_vals,
                         "error": err,
@@ -1971,6 +2158,21 @@ def create_app(
                 slot = s.get(AdminAvailabilitySlot, match["slot_id"])
                 if not slot:
                     return _rerender("Selected slot could not be found.")
+                if ctx.settings.scheduling_recruiter_confirmation:
+                    from app.scheduling.default_slots import SlotUnavailable, candidate_selects_slot
+                    try:
+                        candidate_selects_slot(ctx, s, req, offer, slot, actor=app_obj.reply_to_addr, via="web")
+                    except SlotUnavailable:
+                        return _rerender("Sorry, that slot was just booked for another interview. "
+                                         "Please choose another available slot.")
+                    return templates.TemplateResponse(request, "scheduling_candidate.html", {
+                        "token": token, "candidate_name": cand_name, "job_title": job.title if job else "Role",
+                        "form_vals": {}, "selected_val": "", "error": "",
+                        "success": "Thank you! Your availability has been sent to the recruiter. You will receive "
+                                   "the final interview confirmation email once the recruiter confirms the slot.",
+                        "confirmed_when": "", "pending_when": fmt_range(slot.start_utc, slot.end_utc, disp_tz),
+                        "interview_ref": "", "meet_url": "",
+                    })
                 offer.status = "ACCEPTED"
                 offer.selected_slot_id = slot.id
                 offer.response_kind = "ACCEPT_SLOT"
@@ -2020,6 +2222,17 @@ def create_app(
                 if c_rem:
                     raw_pref += f" — Remarks: {c_rem}"
                 summary = f"{c_date} {c_time}"
+            elif selection == "none" and yes_no:
+                from app.scheduling.default_slots import candidate_not_available
+                candidate_not_available(ctx, s, req, offer, actor=app_obj.reply_to_addr,
+                                        reason=form_vals.get("none_reason", ""))
+                return templates.TemplateResponse(request, "scheduling_candidate.html", {
+                    "token": token, "candidate_name": cand_name, "job_title": job.title if job else "Role",
+                    "form_vals": {}, "selected_val": "", "error": "",
+                    "success": "Thank you for letting us know. The recruiter has been notified and will send you "
+                               "new interview slots.",
+                    "confirmed_when": "", "interview_ref": "", "meet_url": "",
+                })
             elif selection == "none":
                 n_reason = form_vals.get("none_reason", "").strip()
                 if not n_reason:
@@ -2067,6 +2280,85 @@ def create_app(
                     "meet_url": "",
                 },
             )
+
+    def _dashboard_actor(request: Request, rnd) -> str:
+        who = _verify_role_cookie(ctx.settings.approval_secret, request.cookies.get("vtab_recruiter_session", ""),
+                                  "recruiter")
+        if who and "@" in who:
+            return who.lower()
+        return (rnd.coordinator if rnd is not None and rnd.coordinator else "dashboard")
+
+    def _dash_round(s, app_id: str):
+        from app.db.models import InterviewRound
+        from app.scheduling.core import active_request
+        req = active_request(s, app_id)
+        if req is not None:
+            return s.get(InterviewRound, req.interview_round_id)
+        return s.scalar(select(InterviewRound).where(InterviewRound.application_id == app_id)
+                        .order_by(InterviewRound.round_order.desc()))
+
+    @app.get("/dashboard/{app_id}/scheduling/slots")
+    def dashboard_slots(app_id: str, date: str = ""):
+        with ctx.db.session() as s:
+            app_obj = s.get(Application, app_id)
+            if not app_obj:
+                raise HTTPException(status_code=404, detail="Application not found")
+            rnd = _dash_round(s, app_id)
+            if rnd is None:
+                return JSONResponse({"detail": "Interview scheduling has not started for this candidate."},
+                                    status_code=409)
+            return JSONResponse(_slot_ui(ctx, s, rnd, app_obj, date))
+
+    @app.post("/dashboard/{app_id}/scheduling/send-slots")
+    async def dashboard_send_slots(app_id: str, request: Request):
+        from urllib.parse import quote_plus
+        from app.db.models import Interview
+        from app.scheduling.default_slots import SchedulingError as _SE, ensure_request, send_default_slots
+        form = await request.form()
+        day = str(form.get("slot_date", "")).strip()
+        keys = [str(v) for v in form.getlist("slot_keys")]
+        back = f"/dashboard/{app_id}"
+        if not day:
+            return RedirectResponse(url=f"{back}?err=Pick+an+interview+date#interview-scheduling", status_code=303)
+        try:
+            with ctx.db.session() as s:
+                app_obj = s.get(Application, app_id)
+                if not app_obj:
+                    raise HTTPException(status_code=404, detail="Application not found")
+                if s.scalar(select(Interview.id).where(Interview.application_id == app_id,
+                                                       Interview.status == "SCHEDULED")):
+                    raise _SE("an interview is already confirmed for this candidate")
+                req = ensure_request(ctx, s, app_obj)
+                rnd = _dash_round(s, app_id)
+                send_default_slots(ctx, s, req, day, keys or None, actor=_dashboard_actor(request, rnd))
+        except _SE as exc:
+            return RedirectResponse(url=f"{back}?err={quote_plus(str(exc))}#interview-scheduling", status_code=303)
+        return RedirectResponse(url=f"{back}?msg=Interview+slots+for+{day}+sent+to+the+candidate#interview-scheduling",
+                                status_code=303)
+
+    @app.post("/dashboard/{app_id}/scheduling/confirm")
+    async def dashboard_confirm_interview(app_id: str, request: Request):
+        from urllib.parse import quote_plus
+        from app.db.models import SchedulingRequest
+        from app.scheduling.default_slots import SchedulingError as _SE, confirm_interview, decline_selection
+        form = await request.form()
+        action = str(form.get("action", "confirm"))
+        back = f"/dashboard/{app_id}"
+        try:
+            with ctx.db.session() as s:
+                req = s.get(SchedulingRequest, str(form.get("request_id", "")))
+                if req is None or req.application_id != app_id:
+                    raise _SE("no candidate selection is awaiting confirmation")
+                actor = _dashboard_actor(request, _dash_round(s, app_id))
+                if action == "decline":
+                    decline_selection(ctx, s, req, actor=actor, reason=str(form.get("reason", "")))
+                    msg = "Slot released - pick another date and send fresh slots"
+                else:
+                    confirm_interview(ctx, s, req, actor=actor)
+                    msg = "Interview confirmed and confirmation emails sent"
+        except _SE as exc:
+            return RedirectResponse(url=f"{back}?err={quote_plus(str(exc))}#interview-scheduling", status_code=303)
+        return RedirectResponse(url=f"{back}?msg={quote_plus(msg)}#interview-scheduling", status_code=303)
 
     @app.post("/dashboard/{app_id}/scheduling/resend")
     def resend_scheduling_offer(app_id: str):

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text,
-    UniqueConstraint,
+    UniqueConstraint, text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -295,9 +295,33 @@ class EmailOutbox(Base):
     sending_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     attachment_paths: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    candidate_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    email_thread_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     __table_args__ = (
         CheckConstraint(
             "status IN ('PENDING','SENDING','SENT','DEAD','BLOCKED','CANCELLED')", name="ck_outbox_status"),
+    )
+
+
+class EmailThread(Base):
+    """Canonical continuous email thread per (application, role_scope, recipient_email) (migration 0013)."""
+    __tablename__ = "email_threads"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    candidate_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    recruiter_id: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    role_scope: Mapped[str] = mapped_column(String(16))  # CANDIDATE | RECRUITER
+    recipient_email: Mapped[str] = mapped_column(String(320), index=True)
+    subject: Mapped[str] = mapped_column(String(255))
+    provider_thread_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    root_message_id: Mapped[str] = mapped_column(String(512), default="")
+    last_message_id: Mapped[str] = mapped_column(String(512), default="")
+    references: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    __table_args__ = (
+        UniqueConstraint("application_id", "role_scope", "recipient_email", name="uq_email_thread_scope"),
+        CheckConstraint("role_scope IN ('CANDIDATE','RECRUITER')", name="ck_email_thread_role_scope"),
     )
 
 
@@ -354,7 +378,7 @@ class InterviewRound(Base):
     name: Mapped[str] = mapped_column(String(200))
     round_order: Mapped[int] = mapped_column(Integer, default=1)
     interview_type: Mapped[str] = mapped_column(String(32), default="VIDEO")
-    duration_minutes: Mapped[int] = mapped_column(Integer, default=45)
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=120)
     buffer_minutes: Mapped[int] = mapped_column(Integer, default=15)
     timezone: Mapped[str] = mapped_column(String(64))
     interviewers: Mapped[list] = mapped_column(JSON, default=list)       # all required attendees (panel)
@@ -474,6 +498,43 @@ class CandidateSlotOffer(Base):
     __table_args__ = (
         CheckConstraint("status IN ('ACTIVE','ACCEPTED','RESCHEDULE_REQUESTED','REJECTED','EXPIRED','SUPERSEDED',"
                         "'WITHDRAWN')", name="ck_offer_status"),
+    )
+
+
+class InterviewSlotReservation(Base):
+    """Cross-application interview slot lock (migration 0011).
+
+    A candidate's "Yes, I'm available" places a HELD reservation; the recruiter's "Confirm Interview" turns it
+    CONFIRMED. A partial UNIQUE index on (resource_key, start_utc) for HELD/CONFIRMED rows makes double-booking of
+    the same slot impossible at the database level on both SQLite and PostgreSQL; overlapping windows with a
+    different start are rejected by an atomic INSERT ... WHERE NOT EXISTS (plus an advisory lock on PostgreSQL).
+    """
+    __tablename__ = "interview_slot_reservations"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    resource_key: Mapped[str] = mapped_column(String(320), default="global")
+    slot_date: Mapped[str] = mapped_column(String(10))          # YYYY-MM-DD in the round timezone
+    slot_key: Mapped[str] = mapped_column(String(32))           # MORNING | AFTERNOON | CUSTOM
+    start_utc: Mapped[datetime] = mapped_column(DateTime)
+    end_utc: Mapped[datetime] = mapped_column(DateTime)
+    timezone: Mapped[str] = mapped_column(String(64))
+    application_id: Mapped[str] = mapped_column(String(64), index=True)
+    scheduling_request_id: Mapped[str] = mapped_column(String(64), index=True)
+    admin_slot_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    interview_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="HELD")
+    held_by: Mapped[str] = mapped_column(String(320), default="")
+    confirmed_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    released_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    __table_args__ = (
+        CheckConstraint("status IN ('HELD','CONFIRMED','RELEASED')", name="ck_slot_reservation_status"),
+        CheckConstraint("end_utc > start_utc", name="ck_slot_reservation_order"),
+        Index("uq_slot_reservation_active", "resource_key", "start_utc", unique=True,
+              sqlite_where=text("status IN ('HELD','CONFIRMED')"),
+              postgresql_where=text("status IN ('HELD','CONFIRMED')")),
+        Index("ix_slot_reservation_window", "resource_key", "slot_date"),
     )
 
 
@@ -945,6 +1006,8 @@ class SessionQuestionSet(Base):
     programming_language: Mapped[str | None] = mapped_column(String(32), nullable=True)
     coding_spec: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     is_selected: Mapped[bool] = mapped_column(Boolean, default=True)
+    # --- Resume-based AI question sections (migration 0012): VERBAL | TECHNICAL | SCENARIO | CODING ---
+    question_category: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class SessionCodingTask(Base):

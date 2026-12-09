@@ -13,6 +13,7 @@ pypdfium2>=4.30          # renders scanned PDF pages for OCR (no poppler needed)
 # Google (Gmail + Gemini)
 google-api-python-client>=2.130
 google-auth>=2.29
+cryptography>=42  # JaaS (8x8.vc) RS256 meeting JWTs
 google-auth-oauthlib>=1.2
 google-genai>=1.0
 

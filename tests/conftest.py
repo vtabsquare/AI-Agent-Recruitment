@@ -24,6 +24,18 @@ OTHER_APPROVER = "other.manager@example.com"
 CANDIDATE = "priya.raman.demo@example.org"
 
 
+def _legacy_jobs_file(tmp: Path) -> Path:
+    """config/jobs.json without the explicit per-round durations (legacy suites keep their 45-minute rounds)."""
+    import json
+    data = json.loads((ROOT / "config" / "jobs.json").read_text(encoding="utf-8"))
+    for j in data.get("jobs", []):
+        j.pop("interview_rounds", None)
+    tmp.mkdir(parents=True, exist_ok=True)
+    out = tmp / "jobs_legacy.json"
+    out.write_text(json.dumps(data), encoding="utf-8")
+    return out
+
+
 class Harness:
     def __init__(self, tmp: Path, llm=None, **overrides):
         settings = Settings(
@@ -33,6 +45,14 @@ class Harness:
             sim_calendar_file=tmp / "calendar.json",
             # Phase 1 tests keep their Phase 1 boundary; Phase 2 tests pass scheduling_enabled=True.
             scheduling_enabled=False,
+            # Legacy suites exercise the single-step booking path; Phase 1 slot tests enable recruiter confirmation.
+            scheduling_recruiter_confirmation=False,
+            interview_question_source="common_bank",
+            live_timer_requires_both_participants=False,
+            email_thread_unify_subject=False,
+            # Legacy scheduling suites use 45-minute rounds / availability windows; the 120-minute product default
+            # (config + config/jobs.json) is covered by tests/test_interview_duration_120.py.
+            interview_duration_minutes=45, jobs_config_file=_legacy_jobs_file(tmp),
             approver_allowlist=[APPROVER, OTHER_APPROVER], operator_alert_email="ops@vtab-test.example",
             approval_secret="test-secret-" + "x" * 40, require_sender_auth=False, log_file=None,
             auto_reply_limit_per_day=50,

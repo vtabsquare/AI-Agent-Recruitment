@@ -1,0 +1,22 @@
+version: sched-v2
+subject: [VTAB Scheduling] Action needed: confirm interview - {candidate_name} ({application_ref})
+---
+Hello,
+
+{candidate_name} has confirmed they are AVAILABLE for the following interview slot:
+
+  Candidate : {candidate_name} <{candidate_email}>
+  Role      : {job_title} ({round_name})
+  Preferred : {when}
+
+The slot is HELD for this candidate but NOT booked yet. Please review and confirm:
+
+  Confirm or decline : {confirm_url}
+  Recruiter dashboard: {dashboard_url}
+
+Clicking "Confirm Interview" permanently reserves the slot, creates the interview room and sends the
+final confirmation emails to the candidate and to you. You can also reply to this email with the single
+word CONFIRM.
+
+Request reference: {request_ref}
+SCHED-TOKEN: {token}

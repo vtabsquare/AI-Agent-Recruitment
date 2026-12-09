@@ -83,6 +83,47 @@
       el.className = "pill " + (s === "LIVE" ? "live" : s === "LIVE_ENDED" ? "ended" : "sched");
       el.innerHTML = `<span class="dot"></span>${s === "LIVE" ? "Live" : s === "LIVE_ENDED" ? "Live Ended" : esc(s.charAt(0) + s.slice(1).toLowerCase())}`;
     }
+    // ---- Phase 5: server-authoritative interview clock (starts only when recruiter AND candidate are present)
+    const clk = { started: null, ends: null, offset: 0, status: "SCHEDULED", parts: {}, dur: 120, timer: null };
+    function _ms(iso) { if (!iso) return null; const t = Date.parse(iso.endsWith("Z") || /[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "Z"); return isNaN(t) ? null : t; }
+    function clockInit(st) {
+      if (!st) return;
+      const c = st.clock || {};
+      clk.status = st.meeting_status || clk.status;
+      clk.dur = c.duration_minutes || clk.dur;
+      clk.started = _ms(c.live_started_at || st.live_started_at);
+      clk.ends = _ms(c.ends_at) || (clk.started ? clk.started + clk.dur * 60000 : null);
+      const sn = _ms(c.server_now); if (sn) clk.offset = sn - Date.now();
+      if (st.participants) clk.parts = st.participants;
+      renderClock();
+      if (!clk.timer) clk.timer = setInterval(renderClock, 1000);
+    }
+    function clockEvent(type, d) {
+      d = d || {};
+      if (type === "MEETING_STATUS_CHANGED") {
+        clk.status = d.status || clk.status;
+        if (d.live_started_at || d.ends_at) clockInit({ meeting_status: clk.status, clock: d, participants: clk.parts });
+      } else if (type === "PARTICIPANT_PRESENCE" && d.participants) {
+        clk.parts = d.participants;
+      } else if (type === "INTERVIEW_ENDED" || type === "LIVE_ENDED") {
+        clk.status = "LIVE_ENDED";
+      }
+      renderClock();
+    }
+    function _hms(sec) { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+      return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`; }
+    function renderClock() {
+      const el = document.getElementById("meetClock"); if (!el) return;
+      if (clk.status === "LIVE_ENDED") { el.textContent = "Interview ended"; el.dataset.state = "ended"; return; }
+      if (!clk.started) {
+        const r = clk.parts.recruiter ? "✓" : "…", c = clk.parts.candidate ? "✓" : "…";
+        el.textContent = `⏸ ${_hms(clk.dur * 60)} · waiting for both participants (Recruiter ${r} · Candidate ${c})`;
+        el.dataset.state = "waiting"; return;
+      }
+      const left = ((clk.ends || 0) - (Date.now() + clk.offset)) / 1000;
+      el.textContent = left > 0 ? `⏱ ${_hms(left)} left` : "⏱ 0:00:00 – interview time is up";
+      el.dataset.state = left > 0 ? (left < 600 ? "low" : "running") : "over";
+    }
     let toastT;
     function toast(msg, ms = 4000) {
       const t = document.getElementById("toast"); if (!t) return;
@@ -107,6 +148,8 @@
       return _loadedScripts[src];
     }
     function disposeJitsi(container) {
+      window.__vtabJitsiDisposing = true;  // a hangup we trigger ourselves must not schedule an auto-rejoin
+      setTimeout(() => { window.__vtabJitsiDisposing = false; }, 3000);
       const api = (container && container.__jitsiApi) || window.__vtabJitsiApi;
       if (api) {
         try { api.executeCommand("hangup"); } catch (e) {}
@@ -125,25 +168,39 @@
       if (container.__jitsiPending) return container.__jitsiPending;
       const start = (async () => {
         disposeJitsi(container);
-        try { await loadScript(`https://${j.domain}/external_api.js`); }
+        try { await loadScript(j.script_url || `https://${j.domain}/external_api.js`); }
         catch (e) {
           container.innerHTML = `<div class="ph"><b>Video could not be loaded</b><span>Check your network or open the room directly:</span>
-            <a style="color:#93c5fd" target="_blank" rel="noopener" href="https://${esc(j.domain)}/${esc(j.room_name)}${j.jwt ? "?jwt=" + esc(j.jwt) : ""}">Open interview room</a></div>`;
+            <a style="color:#93c5fd" target="_blank" rel="noopener" href="https://${esc(j.domain)}/${esc(j.api_room || j.room_name)}${j.jwt ? "?jwt=" + esc(j.jwt) : ""}">Open interview room</a></div>`;
           return null;
         }
         container.innerHTML = "";
         const api = new JitsiMeetExternalAPI(j.domain, {
-          roomName: j.room_name, jwt: j.jwt || undefined, parentNode: container, width: "100%", height: "100%",
+          roomName: j.api_room || j.room_name, jwt: j.jwt || undefined, parentNode: container, width: "100%", height: "100%",
           userInfo: { displayName: j.display_name, email: j.email || undefined },
           configOverwrite: {
             prejoinPageEnabled: false, prejoinConfig: { enabled: false }, disableDeepLinking: true, enableWelcomePage: false,
             toolbarButtons: [], hideConferenceSubject: true, disableInviteFunctions: true, startWithAudioMuted: true,
             startWithVideoMuted: true, disableInitialGUM: true, startAudioOnly: false,
             enableClosePage: false, disableReactions: true,
-            notifications: [], subject: "VTAB Square Interview"
+            notifications: [], subject: "VTAB Square Interview",
+            // Phase 4: no external deep links / app promos / invite / feedback / close-page hand-offs in the frame
+            deeplinking: { disabled: true, hideLogo: true }, disableThirdPartyRequests: true,
+            disableShowMoreStats: true, feedbackPercentage: 0, callStatsID: "", enableCalendarIntegration: false,
+            hideAddRoomButton: true, disableProfile: true, readOnlyName: true, remoteVideoMenu: { disableKick: true },
+            disableRemoteMute: false, hideLobbyButton: true, breakoutRooms: { hideAddRoomButton: true },
+            recordingService: { enabled: false }, liveStreaming: { enabled: false }, fileRecordingsEnabled: false,
+            localRecording: { disable: true }, transcription: { enabled: false }, giphy: { enabled: false },
+            disableSelfViewSettings: true, enableInsecureRoomNameWarning: false, inviteAppName: null,
+            disabledNotifications: ["notify.invitedOneMember", "notify.invitedTwoMembers", "notify.invitedThreePlusMembers",
+              "dialog.thankYou", "toolbar.noisyAudioInputTitle", "notify.leftOneMember", "notify.leftTwoMembers"],
+            buttonsWithNotifyClick: [{ key: "hangup", preventExecution: true }, { key: "invite", preventExecution: true }]
           },
           interfaceConfigOverwrite: { APP_NAME: "VTab Meet", NATIVE_APP_NAME: "VTab Meet", PROVIDER_NAME: "VTab", TOOLBAR_BUTTONS: [], SHOW_JITSI_WATERMARK: false, SHOW_WATERMARK_FOR_GUESTS: false,
-            SHOW_BRAND_WATERMARK: false, SHOW_CHROME_EXTENSION_BANNER: false, MOBILE_APP_PROMO: false, DISABLE_JOIN_LEAVE_NOTIFICATIONS: true }
+            SHOW_BRAND_WATERMARK: false, SHOW_CHROME_EXTENSION_BANNER: false, MOBILE_APP_PROMO: false, DISABLE_JOIN_LEAVE_NOTIFICATIONS: true,
+            SHOW_PROMOTIONAL_CLOSE_PAGE: false, SHOW_POWERED_BY: false, HIDE_INVITE_MORE_HEADER: true,
+            DISABLE_PRESENCE_STATUS: true, GENERATE_ROOMNAMES_ON_WELCOME_PAGE: false, DISPLAY_WELCOME_FOOTER: false,
+            HIDE_DEEP_LINKING_LOGO: true, SETTINGS_SECTIONS: ["devices"], CLOSE_PAGE_GUEST_HINT: false }
         });
         container.__jitsiApi = api;
         window.__vtabJitsiApi = api;
@@ -183,12 +240,25 @@
       window.addEventListener("pagehide", releaseLock);
       window.addEventListener("beforeunload", releaseLock);
 
+      // Phase 4: Jitsi's own close / hangup / "readyToClose" never ends the interview. While the interview is open
+      // the room is rejoined automatically; only End Interview (or the proctoring threshold) closes it server-side.
+      const userClose = handlers.readyToClose;
+      const guarded = Object.assign({}, handlers, {
+        readyToClose: (e) => {
+          try { if (userClose) userClose(e); } catch (err) {}
+          const api0 = container.__jitsiApi;
+          if (cleaned || window.__vtabInterviewEnded || window.__vtabJitsiDisposing) return;
+          setTimeout(() => {
+            if (!cleaned && !window.__vtabInterviewEnded && container.__jitsiApi === api0) activate();
+          }, 1500);
+        },
+      });
       const activate = async () => {
         cleaned = false;
         writeLock();
         clearInterval(hbTimer);
         hbTimer = setInterval(writeLock, 2000);
-        const api = await jitsi(container, j, handlers);
+        const api = await jitsi(container, j, guarded);
         if (onApi) onApi(api);
         return api;
       };
@@ -266,6 +336,7 @@
         video: setVideo,
       };
     }
-    return { cfg, esc, api, connect, statusPill, toast, fmtTime, jitsi, joinOnce, disposeJitsi, wireControls };
+    return { cfg, esc, api, connect, statusPill, toast, fmtTime, jitsi, joinOnce, disposeJitsi, wireControls,
+             clockInit, clockEvent };
   })();
 </script>

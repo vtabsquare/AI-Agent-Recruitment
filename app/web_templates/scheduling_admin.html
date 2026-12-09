@@ -30,6 +30,16 @@
     .btn { display:inline-block; width:100%; margin-top:20px; background:var(--blue); color:#fff; border:none; border-radius:8px; padding:13px 20px; font-size:15px; font-weight:600; cursor:pointer; }
     .btn:hover { background:var(--blue-dark); }
     .ftr { background:#f8fafc; border-top:1px solid var(--line); padding:14px 28px; font-size:12px; color:var(--muted); }
+    .slotpick { border:2px solid #2563eb; border-radius:10px; padding:16px 18px; margin-bottom:22px; background:#f8fbff; }
+    .slotpick h2 { margin-top:0; }
+    .slot-row { display:flex; align-items:center; gap:10px; border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-top:10px; background:#fff; font-size:14px; }
+    .slot-row.off { opacity:.55; background:#f1f5f9; }
+    .slot-row .tag { margin-left:auto; font-size:12px; font-weight:600; padding:3px 9px; border-radius:999px; }
+    .tag.ok { background:#dcfce7; color:#166534; } .tag.no { background:#fee2e2; color:#991b1b; } .tag.hold { background:#fef3c7; color:#92400e; }
+    .nomsg { margin-top:12px; padding:10px 12px; border-radius:8px; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; font-size:13.5px; }
+    .nextd button { margin:6px 6px 0 0; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; border-radius:6px; padding:6px 10px; font-size:13px; cursor:pointer; }
+    .btn.send { background:var(--green); margin-top:14px; }
+    details.adv summary { cursor:pointer; font-weight:600; font-size:14px; color:var(--muted); margin:6px 0 12px; }
     @media (max-width:600px) { .grid { grid-template-columns:1fr; } .body, .hdr { padding:18px; } }
   </style>
 </head>
@@ -77,6 +87,66 @@
       <div class="pref">{{ preference_block }}</div>
       {% endif %}
 
+      {% if slot_ui %}
+      <form method="post" action="/scheduling/admin" id="defaultSlotForm" class="slotpick">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="mode" value="default_slots">
+        <h2>Pick an Interview Date – Default Daily Slots</h2>
+        <div style="font-size:13px;color:var(--muted);">Every working day offers a Morning and an Afternoon interview slot ({{ slot_ui.timezone }}). Booked slots are hidden from other candidates automatically.</div>
+        <div class="field" style="margin-top:12px;max-width:260px;">
+          <label for="slot_date">Interview Date</label>
+          <input type="date" id="slot_date" name="slot_date" min="{{ slot_ui.min_date }}" value="{{ form_vals.get('slot_date') or slot_ui.date }}">
+        </div>
+        <div id="slotList">
+          {% for sl in slot_ui.slots %}
+          <label class="slot-row {% if not sl.available %}off{% endif %}">
+            <input type="checkbox" name="slot_keys" value="{{ sl.key }}" {% if sl.available %}checked{% else %}disabled{% endif %}>
+            <span><strong>{{ sl.display }}</strong></span>
+            <span class="tag {% if sl.available %}ok{% elif sl.status in ('HELD', 'HELD_BY_THIS_CANDIDATE') %}hold{% else %}no{% endif %}">{% if sl.available %}Available{% else %}{{ sl.reason }}{% endif %}</span>
+          </label>
+          {% endfor %}
+        </div>
+        <div id="slotMsg" class="nomsg" {% if not slot_ui.message %}style="display:none;"{% endif %}>{{ slot_ui.message }}
+          <div class="nextd" id="nextDates">{% for nd in slot_ui.next_available %}<button type="button" data-date="{{ nd.date }}">{{ nd.display }}</button>{% endfor %}</div>
+        </div>
+        {% if option_errors and option_errors.get('slots') %}<div class="opt-err">{{ option_errors['slots'] }}</div>{% endif %}
+        <button type="submit" class="btn send" id="sendSlotsBtn" {% if not slot_ui.any_available %}disabled{% endif %}>Send Interview Slots</button>
+      </form>
+      <script>
+        (function() {
+          var tok = {{ token|tojson }};
+          var dateEl = document.getElementById('slot_date');
+          function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+          function render(data) {
+            var html = '';
+            (data.slots || []).forEach(function(sl) {
+              var cls = sl.available ? 'ok' : ((sl.status === 'HELD' || sl.status === 'HELD_BY_THIS_CANDIDATE') ? 'hold' : 'no');
+              html += '<label class="slot-row' + (sl.available ? '' : ' off') + '"><input type="checkbox" name="slot_keys" value="' + esc(sl.key) + '"' +
+                (sl.available ? ' checked' : ' disabled') + '><span><strong>' + esc(sl.display) + '</strong></span><span class="tag ' + cls + '">' +
+                esc(sl.available ? 'Available' : sl.reason) + '</span></label>';
+            });
+            document.getElementById('slotList').innerHTML = html;
+            var msg = document.getElementById('slotMsg');
+            var nd = '';
+            (data.next_available || []).forEach(function(d) { nd += '<button type="button" data-date="' + esc(d.date) + '">' + esc(d.display) + '</button>'; });
+            msg.innerHTML = esc(data.message || '') + '<div class="nextd" id="nextDates">' + nd + '</div>';
+            msg.style.display = data.message ? 'block' : 'none';
+            document.getElementById('sendSlotsBtn').disabled = !data.any_available;
+          }
+          function load(d) {
+            fetch('/scheduling/admin/slots?token=' + encodeURIComponent(tok) + '&date=' + encodeURIComponent(d))
+              .then(function(r) { return r.json(); }).then(render).catch(function() {});
+          }
+          dateEl.addEventListener('change', function() { if (dateEl.value) load(dateEl.value); });
+          document.getElementById('slotMsg').addEventListener('click', function(e) {
+            var b = e.target.closest('button[data-date]');
+            if (b) { dateEl.value = b.getAttribute('data-date'); load(dateEl.value); }
+          });
+        })();
+      </script>
+      <details class="adv">
+        <summary>Need a different time? Enter custom interview times instead</summary>
+      {% endif %}
       <form method="post" action="/scheduling/admin" id="adminSchedForm">
         <input type="hidden" name="token" value="{{ token }}">
 
@@ -139,6 +209,7 @@
         <div id="clientErr" class="alert err" style="display:none;margin-top:14px;"></div>
         <button type="submit" class="btn">Submit Availability &amp; Send to Candidate</button>
       </form>
+      {% if slot_ui %}</details>{% endif %}
       <script>
         (function() {
           var form = document.getElementById('adminSchedForm');

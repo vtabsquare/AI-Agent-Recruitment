@@ -172,3 +172,27 @@ def test_dashboard_multiselect_and_bulk_delete(make_harness):
     assert r_del.status_code == 303
     with h.ctx.db.session() as s:
         assert s.scalars(select(Application)).all() == []
+
+
+def test_dashboard_bulk_delete_with_interview_slot_and_phase4_records(make_harness):
+    """Regression: deleting an application that reached scheduling/live interview/Phase 4 must not 500 on FKs."""
+    from app.db.models import EvaluationRun, InterviewSession, InterviewSlotReservation
+    from tests.live_helpers import ADMIN, booked_session, live_harness
+
+    h = live_harness(make_harness)
+    sess_id, client = booked_session(h)
+
+    with h.ctx.db.session() as s:
+        sess = s.get(InterviewSession, sess_id)
+        assert sess is not None
+        app_id = sess.application_id
+        s.add(EvaluationRun(id="EVR-DEL-1", application_id=app_id, interview_session_id=sess.id,
+                            interview_round_id=sess.interview_round_id,
+                            rubric_id="RUB-1", rubric_version=1, status="EVALUATION_COMPLETED"))
+        assert s.scalar(select(InterviewSlotReservation).where(InterviewSlotReservation.application_id == app_id)) is not None
+
+    r_del = client.post("/dashboard/bulk-delete", data={"reviewer": ADMIN, "app_ids": [app_id]}, follow_redirects=False)
+    assert r_del.status_code == 303
+    with h.ctx.db.session() as s:
+        assert s.scalars(select(Application)).all() == []
+        assert s.scalars(select(InterviewSlotReservation)).all() == []

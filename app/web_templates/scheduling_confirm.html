@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Confirm Interview – {{ candidate_name }} – VTAB Square Recruitment</title>
+  <style>
+    :root { --bg:#f4f6f9; --card:#fff; --ink:#0f172a; --muted:#475569; --line:#e2e8f0; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif; background:var(--bg); color:var(--ink); padding:24px 12px; }
+    .wrap { max-width:680px; margin:0 auto; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:0 4px 16px rgba(15,23,42,.06); }
+    .hdr { background:#0f172a; color:#fff; padding:22px 28px; }
+    .hdr .brand { font-size:12px; letter-spacing:1px; text-transform:uppercase; color:#93c5fd; font-weight:600; }
+    .hdr h1 { margin:6px 0 0; font-size:20px; }
+    .body { padding:24px 28px; }
+    .info { background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:14px 18px; margin-bottom:18px; font-size:14px; line-height:1.7; }
+    .slot { background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:14px 18px; margin-bottom:18px; font-size:15px; }
+    .alert { padding:12px 16px; border-radius:8px; margin-bottom:18px; font-size:14px; }
+    .alert.err { background:#fef2f2; border:1px solid #fecaca; color:#991b1b; }
+    .alert.ok { background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; }
+    .btn { flex:1; min-width:200px; border:none; border-radius:8px; padding:13px 20px; font-size:15px; font-weight:600; cursor:pointer; color:#fff; }
+    .btn.ok { background:#059669; } .btn.no { background:#dc2626; }
+    textarea { width:100%; min-height:70px; padding:9px 10px; border:1px solid #cbd5e1; border-radius:6px; font-family:inherit; font-size:14px; margin-bottom:12px; }
+    .ftr { background:#f8fafc; border-top:1px solid var(--line); padding:14px 28px; font-size:12px; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      <div class="brand">VTAB Square Recruitment</div>
+      <h1>Confirm Interview – {{ job_title }} – {{ candidate_name }}</h1>
+    </div>
+    <div class="body">
+      {% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+      {% if success %}<div class="alert ok"><strong>{{ success }}</strong></div>{% endif %}
+      <div class="info">
+        <div><strong>Candidate:</strong> {{ candidate_name }} ({{ candidate_email }})</div>
+        <div><strong>Position:</strong> {{ job_title }} ({{ round_name }})</div>
+        <div><strong>Scheduling Request:</strong> {{ request_ref }}</div>
+      </div>
+      {% if selection and not success %}
+        <div class="slot"><strong>Candidate's preferred slot:</strong><br>{{ selection.when }}
+          <div style="font-size:13px;color:#047857;margin-top:4px;">Held for this candidate – not booked yet.</div></div>
+        <form method="post" action="/scheduling/admin/confirm">
+          <input type="hidden" name="token" value="{{ token }}">
+          <textarea name="reason" placeholder="Optional note to the candidate if you decline this slot"></textarea>
+          <div class="row">
+            <button type="submit" name="action" value="confirm" class="btn ok">Confirm Interview</button>
+            <button type="submit" name="action" value="decline" class="btn no">Decline &amp; Pick Another Date</button>
+          </div>
+        </form>
+      {% elif not success %}
+        <div class="alert err">There is no candidate slot selection awaiting confirmation for this request{% if aar_status and aar_status != 'PENDING' %} ({{ aar_status }}){% endif %}.</div>
+      {% endif %}
+      <p style="font-size:13px;color:var(--muted);margin-top:18px;"><a href="/dashboard/{{ application_id }}#interview-scheduling">Open the candidate in the recruiter dashboard</a></p>
+    </div>
+    <div class="ftr">VTAB Square Recruitment &middot; vitabsquare@gmail.com</div>
+  </div>
+</body>
+</html>

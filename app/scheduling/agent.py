@@ -209,6 +209,8 @@ def handle_admin_reply(ctx: AppContext, s: Session, em: EmailMessage) -> None:
             return _reject_admin(ctx, s, em, f"this request was sent to {aar.admin_email}; only that admin may answer",
                                  app, req)
         parsed = parse_admin_reply(em.body_text or "", rnd.duration_minutes)
+        if aar.purpose == "CANDIDATE_SELECTION":
+            return _admin_selection_reply(ctx, s, em, app, req, aar, parsed)
         if parsed.errors:
             return _reject_admin(ctx, s, em, "; ".join(parsed.errors), app, req)
         # Withdrawal / unavailability may arrive after the candidate offer (token already used for approval).
@@ -252,6 +254,20 @@ def handle_admin_reply(ctx: AppContext, s: Session, em: EmailMessage) -> None:
         if parsed.slots:
             return _admin_slots(ctx, s, em, app, req, rnd, aar, parsed.slots, approve_now=True)
         return _admin_free_text(ctx, s, em, app, req, rnd, aar, parsed.free_text)
+
+
+def _admin_selection_reply(ctx, s, em, app, req, aar, parsed) -> None:
+    """Reply to the "candidate selected a slot" email: CONFIRM books it; anything else points to the link."""
+    from app.scheduling.default_slots import SchedulingError as _SE, confirm_interview
+    if aar.status != "PENDING":
+        return _reject_admin(ctx, s, em, f"this confirmation request is already {aar.status}", app, req)
+    if not parsed.confirm:
+        return _reject_admin(ctx, s, em, "reply CONFIRM to book the candidate's preferred slot, or use the "
+                             "Confirm / Decline buttons on the confirmation page", app, req)
+    try:
+        confirm_interview(ctx, s, req, actor=em.from_addr)
+    except _SE as e:
+        return _reject_admin(ctx, s, em, str(e), app, req)
 
 
 def _admin_slots(ctx, s, em, app, req, rnd, aar, slots: list[ParsedSlot], *, approve_now: bool) -> None:
@@ -636,6 +652,20 @@ def _candidate_accepts(ctx, s, em, app, req, offer, n, key) -> None:
         candidate_message(ctx, s, app, f"Option {n} is not one of the current options.", key=key, req=req, offer=offer)
         return
     slot_id = opt["slot_id"]
+    if ctx.settings.scheduling_recruiter_confirmation:
+        from app.scheduling.default_slots import SlotUnavailable, candidate_selects_slot
+        try:
+            candidate_selects_slot(ctx, s, req, offer, s.get(AdminAvailabilitySlot, slot_id), actor=em.from_addr,
+                                   via="email")
+        except SlotUnavailable:
+            candidate_message(ctx, s, app, "Sorry, that time is no longer available. Please choose another option.",
+                              key=key, req=req, offer=offer)
+            return
+        offer.response_message_id = em.provider_message_id
+        candidate_message(ctx, s, app, "Thank you for confirming your availability. Our recruiter will review your "
+                          "preferred slot and you will receive the final interview confirmation shortly.",
+                          key=key, req=req)
+        return
     claimed = s.execute(update(AdminAvailabilitySlot).where(AdminAvailabilitySlot.id == slot_id,
                                                             AdminAvailabilitySlot.status == "OFFERED",
                                                             AdminAvailabilitySlot.approved_by.is_not(None))
@@ -876,9 +906,15 @@ def _book(ctx: AppContext, s: Session, req: SchedulingRequest, slot: AdminAvaila
     cal.last_synced_at = utcnow()
     slot.status = "BOOKED"
     rnd.status, rnd.booking_lock = "SCHEDULED", None
+    from app.scheduling.default_slots import held_reservation, release_reservations
     if prev:
         prev.status, prev.cancel_reason = "RESCHEDULED", f"moved to {iv.id}"
         cancel_reminders(s, interview_id=prev.id)
+        release_reservations(s, interview_id=prev.id, reason=f"rescheduled to {iv.id}")
+    res = held_reservation(s, req.id)
+    if res is not None:
+        res.interview_id, res.status = iv.id, "CONFIRMED"
+        res.confirmed_at = res.confirmed_at or utcnow()
     if SchedState(req.status) != Q.INVITATION_PENDING:
         walk(s, req, *([Q.BOOKING_IN_PROGRESS] if SchedState(req.status) == Q.BOOKING_RETRY_PENDING else []),
              Q.INVITATION_PENDING, reason="calendar event + Meet link verified")
@@ -927,6 +963,8 @@ def cancel_calendar_event(ctx: AppContext, s: Session, iv: Interview, reason: st
             cal.status = "CANCELLED"
     iv.status, iv.cancelled_at, iv.cancel_reason = "CANCELLED", utcnow(), reason
     cancel_reminders(s, interview_id=iv.id)
+    from app.scheduling.default_slots import release_reservations
+    release_reservations(s, interview_id=iv.id, reason=f"interview cancelled: {reason}")
     sched_event(s, iv.application_id, "INTERVIEW_CANCELLED", payload={"interview": iv.id, "reason": reason})
 
 
@@ -937,7 +975,8 @@ def send_interview_confirmation(ctx, s, app, rnd, iv, job, *, rescheduled: bool)
     loc = utc_to_local(iv.start_utc, tz_c)
     base = {"job_title": job.title, "round_name": rnd.name, "duration": rnd.duration_minutes,
             "interview_type": rnd.interview_type.lower(), "meet_url": iv.meet_url, "interview_ref": iv.id,
-            "confirm_word": word, "when_short": f"{loc:%d %b %H:%M} {loc.tzname()}"}
+            "confirm_word": word, "confirm_title": word.capitalize(),
+            "when_short": f"{loc:%d %b %H:%M} {loc.tzname()}"}
     live_sfx = "_live" if _live_recruiter_url(ctx, s, iv) else ""
     enqueue_email(s, ctx, template_key="sched_candidate_confirmation" + live_sfx, to_addr=app.reply_to_addr,
                   category="CANDIDATE_SCHEDULING", application=app, idempotency_key=f"confirm:{iv.id}:candidate",
@@ -956,14 +995,24 @@ def send_interview_confirmation(ctx, s, app, rnd, iv, job, *, rescheduled: bool)
         if em and "@" in em and em.lower() not in seen_rec:
             seen_rec.add(em.lower())
             rec_recipients.append(em)
+    # Phase 2: candidate profile brief + the application's own original resume for the recruiter(s)
+    from app.scheduling.candidate_brief import brief_text, build_candidate_brief, primary_resume_attachment
+    brief = build_candidate_brief(ctx, s, app) if rec_recipients else None
+    resume = primary_resume_attachment(ctx, s, app) if rec_recipients else None
+    tz_i = round_tz(rnd)
     for email in rec_recipients:
         rec_url = _live_recruiter_url(ctx, s, iv, email)  # recruiter link never goes to the candidate
         enqueue_email(s, ctx, template_key="sched_interviewer_confirmation" + live_sfx, to_addr=email,
                       category="INTERVIEWER",
                       application=app, idempotency_key=f"confirm:{iv.id}:{email}",
                       scheduling_request_id=iv.scheduling_request_id,
+                      attachments=[resume] if resume else None,
                       variables={**base, "candidate_name": candidate_name(s, app), "application_ref": app.id,
                                  "when": when_i, "interviewers": ", ".join(rec_recipients),
+                                 "timezone": getattr(tz_i, "key", str(tz_i)), "candidate_email": brief["email"],
+                                 "profile_block": brief_text(brief), "profile": brief,
+                                 "resume_note": (f"Attached: {resume['filename']} (original resume)" if resume
+                                                 else "Resume file not available for attachment."),
                                  **({"meet_url": rec_url} if rec_url else {})})
 
 
@@ -1195,36 +1244,25 @@ def handle_admin_command(ctx: AppContext, s: Session, em: EmailMessage, cmd: str
 def purge_application_scheduling(ctx: AppContext, s: Session, app_id: str) -> None:
     """Dashboard record deletion: cancel future bookings (best effort) and delete scheduling rows.
     scheduling_events are kept as the immutable audit trail."""
-    from app.db.models import SchedulingAttempt
+    from sqlalchemy import delete as sql_delete
+    from app.db.models import InterviewSlotReservation, SchedulingAttempt
+
+    s.execute(sql_delete(InterviewSlotReservation).where(InterviewSlotReservation.application_id == app_id))
     ivs = s.scalars(select(Interview).where(Interview.application_id == app_id)).all()
-    for iv in ivs:
-        if iv.status == "SCHEDULED" and iv.calendar_event_id and iv.start_utc > utcnow() and ctx.calendar:
-            try:
-                ctx.calendar.cancel_event(iv.calendar_event_id)
-            except Exception as e:  # never block a deletion on the calendar
-                log.warning("Could not cancel calendar event %s during deletion: %s", iv.calendar_event_id, e)
+    if ivs:
+        for iv in ivs:
+            if iv.status == "SCHEDULED" and iv.calendar_event_id and iv.start_utc > utcnow() and ctx.calendar:
+                try:
+                    ctx.calendar.cancel_event(iv.calendar_event_id)
+                except Exception as e:  # never block a deletion on the calendar
+                    log.warning("Could not cancel calendar event %s during deletion: %s", iv.calendar_event_id, e)
+        iv_ids = [iv.id for iv in ivs]
         for model in (InterviewAttendee, CalendarEvent, MeetingLink):
-            for row in s.scalars(select(model).where(model.interview_id == iv.id)).all():
-                s.delete(row)
-    s.flush()
-    for iv in ivs:
-        s.delete(iv)
-    s.flush()
-    req_ids = [r.id for r in s.scalars(select(SchedulingRequest).where(SchedulingRequest.application_id == app_id))]
-    for model, col in ((SchedulingReminder, SchedulingReminder.application_id),
-                       (CandidateSlotOffer, CandidateSlotOffer.application_id),
-                       (AdminAvailabilitySlot, AdminAvailabilitySlot.application_id),
-                       (AdminAvailabilityRequest, AdminAvailabilityRequest.application_id),
-                       (SchedulingAttempt, SchedulingAttempt.application_id)):
-        for row in s.scalars(select(model).where(col == app_id)).all():
-            s.delete(row)
-    s.flush()
-    for rid in req_ids:
-        s.delete(s.get(SchedulingRequest, rid))
-    s.flush()
-    for r in s.scalars(select(InterviewRound).where(InterviewRound.application_id == app_id)).all():
-        s.delete(r)
-    s.flush()
+            s.execute(sql_delete(model).where(model.interview_id.in_(iv_ids)))
+        s.execute(sql_delete(Interview).where(Interview.id.in_(iv_ids)))
+    for model in (SchedulingReminder, CandidateSlotOffer, AdminAvailabilitySlot,
+                  AdminAvailabilityRequest, SchedulingAttempt, SchedulingRequest, InterviewRound):
+        s.execute(sql_delete(model).where(model.application_id == app_id))
 
 
 # ============================================================================== maintenance

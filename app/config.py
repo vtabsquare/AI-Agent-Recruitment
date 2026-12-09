@@ -98,6 +98,7 @@ class Settings(BaseModel):
     # --- Behaviour ---
     send_acknowledgement: bool = True
     outbound_email_enabled: bool = True
+    email_thread_unify_subject: bool = True
     outbox_max_attempts: int = 6
     task_max_attempts: int = 5
     auto_reply_limit_per_day: int = 3
@@ -133,7 +134,7 @@ class Settings(BaseModel):
     scheduling_admin_allowlist: list[str] = Field(default_factory=list)
     hiring_manager_email: str = ""
     scheduling_timezone: str = "Asia/Kolkata"
-    interview_duration_minutes: int = 45
+    interview_duration_minutes: int = 120  # 2-hour interview (Phase 7)
     interview_buffer_minutes: int = 15
     interview_type: str = "VIDEO"
     scheduling_window_days: int = 10
@@ -150,6 +151,20 @@ class Settings(BaseModel):
     max_reschedule_attempts: int = 3
     cancel_events_on_withdrawal: bool = True
     candidate_no_response_policy: str = "escalate"  # escalate | close
+    # --- Automated daily interview slots (Interview Workflow Improvements - Phase 1) ---
+    # "KEY|Label|HH:MM|HH:MM" in the round's timezone. Every selectable working day offers these fixed slots.
+    default_interview_slots: list[str] = Field(default_factory=lambda: [
+        "MORNING|Morning|11:00|13:00", "AFTERNOON|Afternoon|15:30|17:00"])
+    default_slot_min_notice_minutes: int = 30     # a default slot must start at least this far in the future
+    default_slot_search_days: int = 30            # horizon used to surface the next available date(s)
+    slot_booking_scope: str = "global"            # global (one interview per slot) | interviewer (per coordinator)
+    # Candidate "Yes, I'm available" only HOLDS the slot; the recruiter clicks Confirm Interview to book it.
+    scheduling_recruiter_confirmation: bool = True
+    # --- Resume-based AI interview questions (Interview Workflow Improvements - Phase 3) ---
+    interview_question_source: str = "ai_resume"  # ai_resume | common_bank
+    ai_question_count: int = 18                   # 15-20, split over Verbal / Technical / Scenario / Coding
+    # --- Phase 5: the interview clock starts only when BOTH the recruiter and the candidate are in the room ---
+    live_timer_requires_both_participants: bool = True
 
     # --- Calendar (Phase 2) ---
     calendar_provider: str = "auto"  # auto | google | simulation
@@ -163,6 +178,11 @@ class Settings(BaseModel):
     jitsi_domain: str = "meet.jit.si"
     jitsi_app_id: str = ""
     jitsi_jwt_secret: str = ""
+    # Phase 4: "public" (meet.jit.si, dev only) | "jaas" (8x8.vc, RS256 JWT) | "self_hosted" (own domain, HS256 JWT)
+    # | "auto" (jaas when a JaaS private key is configured, self_hosted for a non-public domain, else public)
+    jitsi_provider: str = "auto"
+    jitsi_private_key_file: str = ""   # JaaS RSA private key (PEM)
+    jitsi_kid: str = ""                # JaaS API key id, e.g. vpaas-magic-cookie-xxxx/abc123
     interview_link_expiry_hours: int = 24
     interview_recording_enabled: bool = False
     proctor_required: bool = False
@@ -309,6 +329,7 @@ class Settings(BaseModel):
             min_text_chars=int(e("MIN_TEXT_CHARS") or 200),
             send_acknowledgement=_bool(e("SEND_ACKNOWLEDGEMENT"), True),
             outbound_email_enabled=_bool(e("OUTBOUND_EMAIL_ENABLED"), True),
+            email_thread_unify_subject=_bool(e("EMAIL_THREAD_UNIFY_SUBJECT"), True),
             outbox_max_attempts=int(e("OUTBOX_MAX_ATTEMPTS") or 6),
             task_max_attempts=int(e("TASK_MAX_ATTEMPTS") or 5),
             auto_reply_limit_per_day=int(e("AUTO_REPLY_LIMIT_PER_DAY") or 3),
@@ -334,7 +355,7 @@ class Settings(BaseModel):
             scheduling_admin_allowlist=_csv(e("SCHEDULING_ADMIN_ALLOWLIST")),
             hiring_manager_email=(e("HIRING_MANAGER_EMAIL") or "").strip().lower(),
             scheduling_timezone=(e("SCHEDULING_TIMEZONE") or "Asia/Kolkata").strip(),
-            interview_duration_minutes=int(e("INTERVIEW_DURATION_MINUTES") or 45),
+            interview_duration_minutes=int(e("INTERVIEW_DURATION_MINUTES") or 120),
             interview_buffer_minutes=int(e("INTERVIEW_BUFFER_MINUTES") or 15),
             interview_type=(e("INTERVIEW_TYPE") or "VIDEO").strip().upper(),
             scheduling_window_days=int(e("SCHEDULING_WINDOW_DAYS") or 10),
@@ -351,6 +372,15 @@ class Settings(BaseModel):
             max_reschedule_attempts=int(e("MAX_RESCHEDULE_ATTEMPTS") or 3),
             cancel_events_on_withdrawal=_bool(e("CANCEL_EVENTS_ON_WITHDRAWAL"), True),
             candidate_no_response_policy=(e("CANDIDATE_NO_RESPONSE_POLICY") or "escalate").strip().lower(),
+            default_interview_slots=[x for x in (e("DEFAULT_INTERVIEW_SLOTS") or "").split(",") if x.strip()]
+            or ["MORNING|Morning|11:00|13:00", "AFTERNOON|Afternoon|15:30|17:00"],
+            default_slot_min_notice_minutes=int(e("DEFAULT_SLOT_MIN_NOTICE_MINUTES") or 30),
+            default_slot_search_days=int(e("DEFAULT_SLOT_SEARCH_DAYS") or 30),
+            slot_booking_scope=(e("SLOT_BOOKING_SCOPE") or "global").strip().lower(),
+            scheduling_recruiter_confirmation=_bool(e("SCHEDULING_RECRUITER_CONFIRMATION"), True),
+            interview_question_source=(e("INTERVIEW_QUESTION_SOURCE") or "ai_resume").strip().lower(),
+            ai_question_count=max(15, min(20, int(e("AI_QUESTION_COUNT") or 18))),
+            live_timer_requires_both_participants=_bool(e("LIVE_TIMER_REQUIRES_BOTH_PARTICIPANTS"), True),
             calendar_provider=(e("CALENDAR_PROVIDER") or "auto").strip().lower(),
             calendar_id=e("GOOGLE_CALENDAR_ID") or "primary",
             calendar_token_file=_path(e("CALENDAR_TOKEN_FILE"), "secrets/calendar_token.json"),
@@ -360,6 +390,9 @@ class Settings(BaseModel):
             jitsi_domain=(e("JITSI_DOMAIN") or "meet.jit.si").strip(),
             jitsi_app_id=(e("JITSI_APP_ID") or "").strip(),
             jitsi_jwt_secret=(e("JITSI_JWT_SECRET") or "").strip(),
+            jitsi_provider=(e("JITSI_PROVIDER") or "auto").strip().lower(),
+            jitsi_private_key_file=(e("JITSI_PRIVATE_KEY_FILE") or "").strip(),
+            jitsi_kid=(e("JITSI_KID") or "").strip(),
             interview_link_expiry_hours=int(e("INTERVIEW_LINK_EXPIRY_HOURS") or 24),
             interview_recording_enabled=_bool(e("INTERVIEW_RECORDING_ENABLED"), False),
             proctor_required=_bool(e("PROCTOR_REQUIRED"), False),
@@ -424,6 +457,10 @@ class Settings(BaseModel):
             errors.append("STORAGE_BACKEND must be 'local' or 'supabase'.")
         if self.storage_backend == "supabase" and not (self.supabase_url and self.supabase_service_role_key):
             errors.append("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when STORAGE_BACKEND=supabase.")
+        if self.jitsi_provider not in {"auto", "public", "jaas", "self_hosted"}:
+            errors.append("JITSI_PROVIDER must be auto, public, jaas or self_hosted.")
+        if self.jitsi_provider == "jaas" and not (self.jitsi_app_id and self.jitsi_private_key_file and self.jitsi_kid):
+            errors.append("JITSI_PROVIDER=jaas needs JITSI_APP_ID, JITSI_KID and JITSI_PRIVATE_KEY_FILE.")
         if self.meeting_provider not in {"jitsi", "google_meet"}:
             errors.append("MEETING_PROVIDER must be jitsi or google_meet.")
         if self.ocr_provider not in {"none", "tesseract", "gemini"}:

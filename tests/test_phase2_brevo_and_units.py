@@ -201,7 +201,7 @@ def test_migration_0003_preserves_phase1_data(tmp_path):
         c.execute(text("INSERT INTO schema_migrations VALUES ('0001','x','2026-01-01'),('0002','x','2026-01-01')"))
         c.execute(text("ALTER TABLE email_outbox DROP COLUMN scheduling_request_id"))
     assert old_states  # sanity
-    assert run_migrations(db) == ["0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"]
+    assert run_migrations(db) == ["0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]
     with db.session() as s:
         a = s.get(models.Application, "APP-X")
         assert a.state == "SHORTLISTED_AWAITING_SCHEDULING"
@@ -264,7 +264,9 @@ def test_sched_admin_availability_allows_recruitment_mailbox_while_others_blocke
                 "job_title": "Data Analyst", "round_name": "Interview", "interview_type": "VIDEO",
                 "duration": "45", "when": "Thu, 10 Dec 2026, 11:00-11:45 IST", "when_short": "10 Dec 11:00 IST",
                 "meet_url": "https://meet.google.com/abc-defg-hij", "interviewers": "vitabsquare@gmail.com",
-                "interview_ref": "INT-1",
+                "interview_ref": "INT-1", "confirm_title": "Confirmed", "timezone": "Asia/Kolkata",
+                "candidate_email": "arun@example.org", "profile_block": "Candidate name: Arun Kumar",
+                "resume_note": "Attached: Resume.pdf (original resume)",
             },
             idempotency_key="confirm:INT-1:vitabsquare@gmail.com", category="INTERVIEWER",
         )

@@ -364,6 +364,7 @@ def prepare_live_session_questions(
     job_id: str,
     count: int | None = None,
     force: bool = False,
+    ctx=None,
 ) -> list[SessionQuestionSet]:
     """Select & persist the live-interview question list for one session from the Common Question Bank.
 
@@ -382,6 +383,9 @@ def prepare_live_session_questions(
     used = any(r.launched_at for r in rows) or s.scalar(
         select(InterviewAnswer.id).where(InterviewAnswer.interview_session_id == sess.id).limit(1)
     )
+    ai_mode = ctx is not None and getattr(ctx.settings, "interview_question_source", "common_bank") == "ai_resume"
+    if ai_mode and rows and not force and all(getattr(r, "question_category", None) and r.live_status for r in rows):
+        return rows  # persisted resume-based set: never regenerated on refresh
     if rows and already_common and not force and (used or (not has_legacy and has_coding and len(rows) >= 20)):
         return rows
     if used:
@@ -400,6 +404,16 @@ def prepare_live_session_questions(
     for r in rows:
         s.delete(r)
     s.flush()
+
+    if ai_mode:  # Phase 3: 15-20 resume-based questions over Verbal / Technical / Scenario / Coding
+        from app.interview.ai_question_gen import build_question_set, persist_question_set
+        plan = ensure_common_question_bank(s, job_id=job_id, interview_round_id=sess.interview_round_id)
+        out = persist_question_set(s, sess, build_question_set(ctx, s, sess, job_id=job_id, total=count))
+        sess.question_plan_id = plan.id
+        sess.selected_set = COMMON_SET
+        sess.question_bank_version = plan.version
+        s.flush()
+        return out
 
     plan = ensure_common_question_bank(s, job_id=job_id, interview_round_id=sess.interview_round_id)
     role_cfg = get_role(s, job_id)

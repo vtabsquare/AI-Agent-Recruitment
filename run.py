@@ -332,8 +332,12 @@ def main() -> None:
         _demo(ctx, orch, settings, args.demo_decision)
         return
     if args.web:
+        import asyncio
         import uvicorn
         from app.web import create_app
+
+        if sys.platform == "win32":
+            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
         print(f"Recruitment Dashboard : http://{args.host}:{args.port}/dashboard")
         print(f"Admin Knowledge Base  : http://{args.host}:{args.port}/admin/kb\n")

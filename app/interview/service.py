@@ -292,7 +292,7 @@ class InterviewService:
             interview_id=iv.id,
             interview_round_id=rnd.id,
             status=IS.INTERVIEW_READY.value,
-            jitsi_domain=self.ctx.settings.jitsi_domain,
+            jitsi_domain=JitsiIntegrationService(self.ctx.settings).domain(),
             jitsi_room_name=room_name,
             jitsi_room_closed=False,
             question_plan_id=plan.id,

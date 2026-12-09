@@ -29,6 +29,9 @@
     .btn { display:inline-block; width:100%; margin-top:20px; background:var(--blue); color:#fff; border:none; border-radius:8px; padding:13px 20px; font-size:15px; font-weight:600; cursor:pointer; }
     .btn:hover { background:var(--blue-dark); }
     .ftr { background:#f8fafc; border-top:1px solid var(--line); padding:14px 28px; font-size:12px; color:var(--muted); }
+    .yn { border:2px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+    .yn.yes { border-color:#86efac; background:#f0fdf4; } .yn.no { border-color:#fecaca; background:#fef2f2; }
+    .yn h3 { margin:0 0 6px; font-size:15px; }
     @media (max-width:600px) { .grid { grid-template-columns:1fr; } .body, .hdr { padding:18px; } }
   </style>
 </head>
@@ -48,6 +51,10 @@
             <div><strong>Confirmation ID:</strong> {{ interview_ref }}</div>
             {% if meet_url %}<div><strong>Google Meet Link:</strong> <a href="{{ meet_url }}">{{ meet_url }}</a></div>{% endif %}
           {% endif %}
+          {% if pending_when %}
+            <div style="margin-top:8px;"><strong>Your preferred slot:</strong> {{ pending_when }}</div>
+            <div>Status: awaiting recruiter confirmation</div>
+          {% endif %}
         </div>
       {% else %}
       <p style="margin-top:0;font-size:15px;">Dear {{ candidate_name }},</p>
@@ -60,9 +67,48 @@
         <div><strong>Respond By:</strong> {{ expires_at }}</div>
       </div>
 
+      {% if yes_no %}
+      <form method="post" action="/scheduling/candidate" id="candYesNoForm">
+        <input type="hidden" name="token" value="{{ token }}">
+        <div class="yn yes">
+          <h3>Yes, I'm Available</h3>
+          <div style="font-size:13px;color:var(--muted);">Select your preferred interview slot. The recruiter will confirm it before the interview is booked.</div>
+          {% for opt in options_list %}
+          <div class="opt" style="margin-top:10px;">
+            <label class="rad">
+              <input type="radio" name="selection" value="option_{{ opt.n }}" {% if selected_val == 'option_' ~ opt.n %}checked{% endif %}>
+              {% if opt.kind %}{{ opt.kind }} Slot{% else %}Option {{ opt.n }}{% endif %}
+            </label>
+            <div class="slot-detail">{{ opt.label }}</div>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="yn no">
+          <label class="rad" style="display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;cursor:pointer;">
+            <input type="radio" name="selection" value="none" {% if selected_val == 'none' %}checked{% endif %}>
+            No, I'm Not Available
+          </label>
+          <div class="field" style="margin-top:10px;">
+            <label for="none_reason">Optional: tell us which dates or times suit you better</label>
+            <textarea id="none_reason" name="none_reason" placeholder="e.g. Any weekday afternoon next week">{{ form_vals.get('none_reason', '') }}</textarea>
+          </div>
+        </div>
+        <div id="clientErrYn" class="alert err" style="display:none;margin-top:14px;"></div>
+        <button type="submit" class="btn">Submit My Response</button>
+      </form>
+      <script>
+        document.getElementById('candYesNoForm').addEventListener('submit', function(e) {
+          if (!document.querySelector('#candYesNoForm input[name="selection"]:checked')) {
+            e.preventDefault();
+            var b = document.getElementById('clientErrYn');
+            b.textContent = 'Please choose a preferred slot (Yes, I\'m Available) or select "No, I\'m Not Available".';
+            b.style.display = 'block';
+          }
+        });
+      </script>
+      {% else %}
       <form method="post" action="/scheduling/candidate" id="candSchedForm">
         <input type="hidden" name="token" value="{{ token }}">
-
         {% if options_list %}
         <h2>Select Your Preferred Interview Slot (Choose One)</h2>
         {% for opt in options_list %}
@@ -138,6 +184,7 @@
           }
         });
       </script>
+      {% endif %}
       {% endif %}
     </div>
     <div class="ftr">VTAB Square Recruitment &middot; vitabsquare@gmail.com</div>
