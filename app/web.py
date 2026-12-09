@@ -2003,8 +2003,14 @@ def create_app(
                 return resp
             req = s.get(SchedulingRequest, offer.scheduling_request_id)
             app_obj = s.get(Application, offer.application_id)
-            rnd = s.get(InterviewRound, req.interview_round_id)
-            job = s.get(JobOpening, app_obj.job_id)
+            rnd = s.get(InterviewRound, req.interview_round_id) if req else None
+            if not req or not app_obj or not rnd:
+                return HTMLResponse(
+                    _candidate_status_page(ok=False, title="Scheduling Link Unavailable",
+                                           message="This interview scheduling request is no longer active."),
+                    status_code=410,
+                )
+            job = s.get(JobOpening, app_obj.job_id) if app_obj.job_id else None
             cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
             disp_tz = resolve_tz(offer.display_timezone) or round_tz(rnd)
             exp_local = utc_to_local(offer.expires_at, disp_tz)
@@ -2108,8 +2114,14 @@ def create_app(
 
             req = s.get(SchedulingRequest, offer.scheduling_request_id)
             app_obj = s.get(Application, offer.application_id)
-            rnd = s.get(InterviewRound, req.interview_round_id)
-            job = s.get(JobOpening, app_obj.job_id)
+            rnd = s.get(InterviewRound, req.interview_round_id) if req else None
+            if not req or not app_obj or not rnd:
+                return HTMLResponse(
+                    _candidate_status_page(ok=False, title="Scheduling Link Unavailable",
+                                           message="This interview scheduling request is no longer active."),
+                    status_code=410,
+                )
+            job = s.get(JobOpening, app_obj.job_id) if app_obj.job_id else None
             cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
             cand_name = safe_name(cand.full_name if cand else None)
             disp_tz = resolve_tz(offer.display_timezone) or round_tz(rnd)
@@ -2165,6 +2177,19 @@ def create_app(
                     except SlotUnavailable:
                         return _rerender("Sorry, that slot was just booked for another interview. "
                                          "Please choose another available slot.")
+                    except ValueError:
+                        return HTMLResponse(
+                            _candidate_status_page(
+                                ok=True,
+                                title="Already Submitted",
+                                message=(
+                                    "Your interview availability response has already been recorded successfully. "
+                                    "Your response is with the recruitment team. You will receive an email notification "
+                                    "once your interview is scheduled."
+                                ),
+                            ),
+                            status_code=409,
+                        )
                     return templates.TemplateResponse(request, "scheduling_candidate.html", {
                         "token": token, "candidate_name": cand_name, "job_title": job.title if job else "Role",
                         "form_vals": {}, "selected_val": "", "error": "",
@@ -2190,6 +2215,10 @@ def create_app(
                 try:
                     _book(ctx, s, req, slot)
                 except CalendarRetry:
+                    enqueue_task(s, "BOOK_INTERVIEW", {"request_id": req.id, "slot_id": slot.id},
+                                 idempotency_key=f"book:{req.id}:{slot.id}", application_id=app_obj.id, max_attempts=8)
+                except Exception as exc:
+                    log.warning("Deferred booking for %s after calendar/booking error: %s", req.id, exc)
                     enqueue_task(s, "BOOK_INTERVIEW", {"request_id": req.id, "slot_id": slot.id},
                                  idempotency_key=f"book:{req.id}:{slot.id}", application_id=app_obj.id, max_attempts=8)
                 iv = s.scalar(select(Interview).where(Interview.scheduling_request_id == req.id))
