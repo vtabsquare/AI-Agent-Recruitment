@@ -34,7 +34,7 @@
 </head>
 <body>
 <header>
-  <div><strong>VTAB Square – Question Bank</strong> &middot; {{ role_title }} ({{ job_id }}) &middot; v{{ plan.version }}</div>
+  <div><strong>VTAB Square – Common Question Bank</strong> &middot; {{ role_title }} ({{ job_id }}) &middot; v{{ plan.version }}</div>
   <div style="display:flex;gap:8px;align-items:center;">
     <select onchange="if(this.value) window.location='/admin/kb/' + encodeURIComponent(this.value) + '/questions';" style="background:#1e293b;color:#fff;border-color:#475569;">
       {% for r in all_roles %}
@@ -162,6 +162,11 @@
           </td>
           <td>
             <div style="font-weight:600;">{{ q.question_text }}</div>
+            {% if q.reference_answer %}
+              <div style="margin-top:4px;padding:5px 8px;background:#f8fafc;border-left:3px solid #2563eb;font-size:12px;color:#334155;">
+                <strong>KB Reference Answer:</strong> {{ q.reference_answer }}
+              </div>
+            {% endif %}
             {% if q.skills %}
               <div style="margin-top:4px;font-size:11px;color:#475569;">Skills: {{ q.skills|join(', ') }}</div>
             {% endif %}
