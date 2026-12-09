@@ -91,8 +91,11 @@
       const c = st.clock || {};
       clk.status = st.meeting_status || clk.status;
       clk.dur = c.duration_minutes || clk.dur;
-      clk.started = _ms(c.live_started_at || st.live_started_at);
-      clk.ends = _ms(c.ends_at) || (clk.started ? clk.started + clk.dur * 60000 : null);
+      const nextStarted = _ms(c.live_started_at || st.live_started_at);
+      if (nextStarted) clk.started = nextStarted;
+      const nextEnds = _ms(c.ends_at);
+      if (nextEnds) clk.ends = nextEnds;
+      else if (clk.started && !clk.ends) clk.ends = clk.started + clk.dur * 60000;
       const sn = _ms(c.server_now); if (sn) clk.offset = sn - Date.now();
       if (st.participants) clk.parts = st.participants;
       renderClock();
