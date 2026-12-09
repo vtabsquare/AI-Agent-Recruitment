@@ -6,86 +6,181 @@
   <title>Question Bank – {{ role_title }} – VTAB Square</title>
   <style>
     body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f8fafc; color:#0f172a; }
-    header { background:#0f172a; color:#fff; padding:14px 28px; display:flex; justify-content:space-between; align-items:center; }
-    .container { max-width:1180px; margin:24px auto; padding:0 16px; }
-    .card { background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:18px; margin-bottom:18px; }
+    header { background:#0f172a; color:#fff; padding:14px 28px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+    .container { max-width:1260px; margin:22px auto; padding:0 16px; }
+    .card { background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:18px; margin-bottom:16px; }
     .btn { display:inline-block; background:#2563eb; color:#fff; border:none; border-radius:8px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; }
     .btn-sec { background:#e2e8f0; color:#0f172a; }
+    .btn-danger { background:#dc2626; color:#fff; }
+    .btn-sm { padding:4px 10px; font-size:12px; }
     .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; background:#e0e7ff; color:#1e40af; }
+    .badge-basic { background:#dcfce7; color:#166534; }
+    .badge-inter { background:#fef9c3; color:#854d0e; }
+    .badge-adv { background:#fee2e2; color:#991b1b; }
+    .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+    .tab { padding:6px 14px; border-radius:999px; border:1px solid #cbd5e1; background:#fff; color:#334155; font-size:12px; font-weight:600; text-decoration:none; }
+    .tab.active { background:#0f172a; color:#fff; border-color:#0f172a; }
+    .role-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; margin-top:10px; }
+    .role-tile { border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; background:#f8fafc; text-decoration:none; color:inherit; display:block; }
+    .role-tile.active { border-color:#2563eb; background:#eff6ff; }
     table { width:100%; border-collapse:collapse; font-size:13px; }
     th, td { text-align:left; padding:9px 10px; border-bottom:1px solid #e2e8f0; vertical-align:top; }
     input, select, textarea { padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-family:inherit; font-size:13px; }
+    .modal-bg { position:fixed; inset:0; background:rgba(15,23,42,.6); display:none; align-items:center; justify-content:center; z-index:90; padding:16px; }
+    .modal { background:#fff; border-radius:12px; max-width:740px; width:100%; max-height:88vh; overflow:auto; padding:20px; box-shadow:0 12px 32px rgba(0,0,0,.22); }
+    .flash-ok { background:#dcfce7; color:#166534; border:1px solid #86efac; padding:10px 14px; border-radius:8px; margin-bottom:12px; font-size:13px; }
+    .flash-err { background:#fee2e2; color:#991b1b; border:1px solid #fecaca; padding:10px 14px; border-radius:8px; margin-bottom:12px; font-size:13px; }
   </style>
 </head>
 <body>
 <header>
-  <div><strong>VTAB Square – Common Question Bank</strong> &middot; {{ role_title }} ({{ job_id }}) &middot; v{{ plan.version }}</div>
-  <div style="display:flex;gap:8px;">
+  <div><strong>VTAB Square – Question Bank</strong> &middot; {{ role_title }} ({{ job_id }}) &middot; v{{ plan.version }}</div>
+  <div style="display:flex;gap:8px;align-items:center;">
+    <select onchange="if(this.value) window.location='/admin/kb/' + encodeURIComponent(this.value) + '/questions';" style="background:#1e293b;color:#fff;border-color:#475569;">
+      {% for r in all_roles %}
+        <option value="{{ r.job_id }}" {% if r.job_id == job_id %}selected{% endif %}>{{ r.title }} ({{ r.job_id }})</option>
+      {% endfor %}
+    </select>
     <a class="btn btn-sec" href="/admin/kb">Back to Admin KB</a>
     <a class="btn" href="/dashboard">Recruitment Dashboard</a>
   </div>
 </header>
+
 <main class="container">
-  <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-    <div>
-      <strong>Common Question Bank Summary (v{{ plan.version }} &middot; {{ plan.approval_status }}):</strong>
-      Total: {{ bank_summary.total }} |
-      Standard: {{ bank_summary.standard_count }} |
-      Practical: {{ bank_summary.practical_count }} |
-      KB Reference Answers: {{ bank_summary.with_reference_answer }} |
-      Coding/SQL: {{ bank_summary.coding_count }} |
-      Basic: {{ bank_summary.difficulty_distribution.BASIC }},
-      Intermediate: {{ bank_summary.difficulty_distribution.INTERMEDIATE }},
-      Advanced: {{ bank_summary.difficulty_distribution.ADVANCED }}
+  {% if msg %}<div class="flash-ok">{{ msg }}</div>{% endif %}
+  {% if err %}<div class="flash-err">{{ err }}</div>{% endif %}
+
+  <!-- Per-role difficulty coverage across ALL available roles -->
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+      <div>
+        <strong>All Roles Difficulty Coverage</strong>
+        <span style="color:#64748b;font-size:12px;">Click any role to manage its questions across Basic, Intermediate &amp; Advanced</span>
+      </div>
+      <form method="post" action="/admin/kb/{{ job_id }}/questions/regenerate" style="margin:0;">
+        <input type="hidden" name="question_set" value="COMMON" />
+        <button type="submit" class="btn btn-sec btn-sm" onclick="return confirm('Refresh Question Bank and backfill any missing difficulty/category coverage? Existing questions are preserved.');">Refresh Bank</button>
+      </form>
     </div>
-    <form method="post" action="/admin/kb/{{ job_id }}/questions/regenerate" style="margin:0;">
-      <input type="hidden" name="question_set" value="COMMON" />
-      <button type="submit" class="btn btn-sec" onclick="return confirm('Refresh Common Question Bank? Existing version history will be bumped.');">Refresh Common Bank</button>
-    </form>
+    <div class="role-grid">
+      {% for rc in role_counts %}
+        <a class="role-tile {% if rc.job_id == job_id %}active{% endif %}" href="/admin/kb/{{ rc.job_id }}/questions">
+          <div style="font-weight:700;font-size:13px;">{{ rc.title }}</div>
+          <div style="font-size:12px;color:#475569;margin-top:4px;">
+            Total: <strong>{{ rc.total }}</strong> &middot;
+            Basic: <strong>{{ rc.basic }}</strong> &middot;
+            Int: <strong>{{ rc.intermediate }}</strong> &middot;
+            Adv: <strong>{{ rc.advanced }}</strong>
+          </div>
+        </a>
+      {% endfor %}
+    </div>
   </div>
 
+  <!-- Add New Question Form -->
   <div class="card">
-    <h2 style="margin-top:0;">Add Approved Question to {{ role_title }} (Common Question Bank)</h2>
-    <form method="post" action="/admin/kb/{{ job_id }}/questions" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+    <h2 style="margin-top:0;font-size:16px;">Add Question &amp; Answer to {{ role_title }}</h2>
+    <form method="post" action="/admin/kb/{{ job_id }}/questions" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:10px;">
       <input type="hidden" name="question_set" value="COMMON" />
-      <select name="bank_type">
-        <option value="STANDARD">Standard Technical</option>
-        <option value="PRACTICAL">Practical Scenario</option>
+      <select name="category" required>
+        {% for c in categories %}
+          <option value="{{ c }}">{{ c }}</option>
+        {% endfor %}
       </select>
-      <select name="difficulty">
+      <select name="difficulty" required>
         <option value="BASIC">Basic</option>
         <option value="INTERMEDIATE" selected>Intermediate</option>
         <option value="ADVANCED">Advanced</option>
       </select>
-      <input name="competency" placeholder="Competency / Skill (e.g. sql)" value="general" />
-      <textarea name="question_text" rows="2" required placeholder="Enter interview question..." style="grid-column:1 / -1;"></textarea>
-      <textarea name="reference_answer" rows="2" placeholder="Optional knowledge-base reference answer (leave blank to auto-generate from KB)..." style="grid-column:1 / -1;"></textarea>
-      <div><button type="submit" class="btn">Add Question (Bumps Version)</button></div>
+      <input name="competency" placeholder="Competency (e.g. sql, architecture)" value="general" />
+      <input name="skills_csv" placeholder="Relevant skills (comma separated)" />
+      <textarea name="question_text" rows="2" required placeholder="Interview Question *" style="grid-column:1 / -1;"></textarea>
+      <textarea name="reference_answer" rows="2" required placeholder="Expected Answer * (required)" style="grid-column:1 / -1;"></textarea>
+      <textarea name="detailed_explanation" rows="2" placeholder="Detailed Explanation (optional)" style="grid-column:1 / -1;"></textarea>
+      <input name="evaluation_criteria" placeholder="Evaluation Criteria (optional)" />
+      <input name="sample_answer" placeholder="Sample Answer (optional)" />
+      <div style="grid-column:1 / -1;"><button type="submit" class="btn">Add Question (Bumps Version)</button></div>
     </form>
   </div>
 
+  <!-- Filters & Difficulty Tabs -->
   <div class="card">
-    <h2 style="margin-top:0;">Common Verbal Question Bank ({{ questions|length }} questions)</h2>
+    <div class="tabs">
+      <a class="tab {% if not diff_filter %}active{% endif %}" href="/admin/kb/{{ job_id }}/questions?category={{ cat_filter|urlencode }}&q={{ search_q|urlencode }}">
+        All ({{ bank_summary.total }})
+      </a>
+      <a class="tab {% if diff_filter == 'BASIC' %}active{% endif %}" href="/admin/kb/{{ job_id }}/questions?difficulty=BASIC&category={{ cat_filter|urlencode }}&q={{ search_q|urlencode }}">
+        Basic ({{ bank_summary.difficulty_distribution.BASIC }})
+      </a>
+      <a class="tab {% if diff_filter == 'INTERMEDIATE' %}active{% endif %}" href="/admin/kb/{{ job_id }}/questions?difficulty=INTERMEDIATE&category={{ cat_filter|urlencode }}&q={{ search_q|urlencode }}">
+        Intermediate ({{ bank_summary.difficulty_distribution.INTERMEDIATE }})
+      </a>
+      <a class="tab {% if diff_filter == 'ADVANCED' %}active{% endif %}" href="/admin/kb/{{ job_id }}/questions?difficulty=ADVANCED&category={{ cat_filter|urlencode }}&q={{ search_q|urlencode }}">
+        Advanced ({{ bank_summary.difficulty_distribution.ADVANCED }})
+      </a>
+    </div>
+
+    <form method="get" action="/admin/kb/{{ job_id }}/questions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+      <select name="category">
+        <option value="">All Categories / Scenarios</option>
+        {% for c in categories %}
+          <option value="{{ c }}" {% if c == cat_filter %}selected{% endif %}>{{ c }}</option>
+        {% endfor %}
+      </select>
+      <select name="difficulty">
+        <option value="">All Difficulty Levels</option>
+        <option value="BASIC" {% if diff_filter == 'BASIC' %}selected{% endif %}>Basic</option>
+        <option value="INTERMEDIATE" {% if diff_filter == 'INTERMEDIATE' %}selected{% endif %}>Intermediate</option>
+        <option value="ADVANCED" {% if diff_filter == 'ADVANCED' %}selected{% endif %}>Advanced</option>
+      </select>
+      <input name="q" value="{{ search_q }}" placeholder="Search questions, skills, or answers..." style="flex:1;min-width:220px;" />
+      <button type="submit" class="btn btn-sm">Apply Filters</button>
+      <a class="btn btn-sec btn-sm" href="/admin/kb/{{ job_id }}/questions">Reset</a>
+    </form>
+
+    <h2 style="margin-top:0;font-size:16px;">Common Verbal Question Bank ({{ questions|length }} questions)</h2>
     <table>
-      <thead><tr><th>#</th><th>Type</th><th>Difficulty</th><th>Question &amp; Knowledge-Base Reference Answer</th><th>Status</th><th>Action</th></tr></thead>
+      <thead>
+        <tr>
+          <th># / ID</th>
+          <th>Category</th>
+          <th>Difficulty</th>
+          <th>Question &amp; Skills</th>
+          <th>Answer</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
       <tbody>
         {% for q in questions %}
         <tr>
-          <td>{{ q.sequence }}</td>
-          <td><span class="badge">{{ q.bank_type }}</span></td>
-          <td><span class="badge">{{ q.difficulty }}</span></td>
+          <td><strong>{{ q.sequence }}</strong><br /><small style="color:#64748b;">{{ q.id }}</small></td>
+          <td><span class="badge">{{ q.category }}</span></td>
+          <td>
+            <span class="badge {% if q.difficulty == 'BASIC' %}badge-basic{% elif q.difficulty == 'INTERMEDIATE' %}badge-inter{% else %}badge-adv{% endif %}">
+              {{ q.difficulty }}
+            </span>
+          </td>
           <td>
             <div style="font-weight:600;">{{ q.question_text }}</div>
-            {% if q.reference_answer %}
-              <div style="margin-top:6px;padding:6px 8px;background:#f8fafc;border-left:3px solid #2563eb;font-size:12px;color:#334155;">
-                <strong>KB Reference Answer:</strong> {{ q.reference_answer }}
-              </div>
+            {% if q.skills %}
+              <div style="margin-top:4px;font-size:11px;color:#475569;">Skills: {{ q.skills|join(', ') }}</div>
             {% endif %}
           </td>
-          <td>{{ 'ACTIVE' if q.is_active else 'INACTIVE' }}</td>
           <td>
-            <form method="post" action="/admin/kb/{{ job_id }}/questions/{{ q.id }}/toggle" style="margin:0;">
-              <button type="submit" class="btn btn-sec" style="padding:4px 10px;font-size:12px;">{{ 'Deactivate' if q.is_active else 'Activate' }}</button>
+            {% if q.reference_answer %}
+              <span class="badge badge-basic">Answer Ready</span>
+            {% else %}
+              <span class="badge badge-adv">Missing</span>
+            {% endif %}
+          </td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-sec btn-sm" onclick='openViewModal({{ q|tojson }})'>View Answer</button>
+            <button type="button" class="btn btn-sec btn-sm" onclick='openEditModal({{ q|tojson }})'>Edit</button>
+            <form method="post" action="/admin/kb/{{ job_id }}/questions/{{ q.id }}/toggle" style="display:inline;margin:0;">
+              <button type="submit" class="btn btn-sec btn-sm">{{ 'Deactivate' if q.is_active else 'Activate' }}</button>
+            </form>
+            <form method="post" action="/admin/kb/{{ job_id }}/questions/{{ q.id }}/delete" style="display:inline;margin:0;" onsubmit="return confirm('Delete this question from the Question Bank?');">
+              <button type="submit" class="btn btn-danger btn-sm">Delete</button>
             </form>
           </td>
         </tr>
@@ -94,16 +189,21 @@
     </table>
   </div>
 
+  <!-- Coding & SQL Bank -->
   <div class="card">
-    <h2 style="margin-top:0;">Coding &amp; SQL Bank ({{ assessments|length }} tasks)</h2>
+    <h2 style="margin-top:0;font-size:16px;">Coding &amp; SQL Assessments ({{ assessments|length }} tasks)</h2>
     <table>
-      <thead><tr><th>Title</th><th>Type</th><th>Difficulty</th><th>Languages / Dialects</th></tr></thead>
+      <thead><tr><th>Title</th><th>Category</th><th>Difficulty</th><th>Languages / Dialects</th></tr></thead>
       <tbody>
         {% for ca in assessments %}
         <tr>
           <td><strong>{{ ca.title }}</strong></td>
           <td><span class="badge">{{ ca.question_type }}</span></td>
-          <td><span class="badge">{{ ca.difficulty }}</span></td>
+          <td>
+            <span class="badge {% if ca.difficulty == 'BASIC' %}badge-basic{% elif ca.difficulty == 'INTERMEDIATE' %}badge-inter{% else %}badge-adv{% endif %}">
+              {{ ca.difficulty }}
+            </span>
+          </td>
           <td>{{ ca.supported_languages|join(', ') }}</td>
         </tr>
         {% endfor %}
@@ -111,5 +211,77 @@
     </table>
   </div>
 </main>
+
+<!-- View Answer Modal -->
+<div id="viewModalBg" class="modal-bg" onclick="if(event.target===this)this.style.display='none';">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong id="vmTitle">Question &amp; Answer</strong>
+      <button type="button" class="btn btn-sec btn-sm" onclick="document.getElementById('viewModalBg').style.display='none';">Close</button>
+    </div>
+    <p id="vmQ" style="font-weight:700;"></p>
+    <div style="margin:10px 0;"><strong>Expected Answer:</strong><div id="vmAns" style="margin-top:4px;padding:8px;background:#f8fafc;border-radius:6px;white-space:pre-wrap;"></div></div>
+    <div style="margin:10px 0;"><strong>Detailed Explanation:</strong><div id="vmExp" style="margin-top:4px;padding:8px;background:#f8fafc;border-radius:6px;white-space:pre-wrap;"></div></div>
+    <div style="margin:10px 0;"><strong>Evaluation Criteria:</strong><div id="vmCrit" style="margin-top:4px;padding:8px;background:#f8fafc;border-radius:6px;"></div></div>
+    <div style="margin:10px 0;"><strong>Sample Answer:</strong><div id="vmSamp" style="margin-top:4px;padding:8px;background:#f8fafc;border-radius:6px;white-space:pre-wrap;"></div></div>
+  </div>
+</div>
+
+<!-- Edit Question Modal -->
+<div id="editModalBg" class="modal-bg" onclick="if(event.target===this)this.style.display='none';">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong>Edit Question &amp; Answer</strong>
+      <button type="button" class="btn btn-sec btn-sm" onclick="document.getElementById('editModalBg').style.display='none';">Cancel</button>
+    </div>
+    <form id="editForm" method="post" style="display:grid;gap:10px;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <select id="efCat" name="category">
+          {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+        </select>
+        <select id="efDiff" name="difficulty">
+          <option value="BASIC">Basic</option>
+          <option value="INTERMEDIATE">Intermediate</option>
+          <option value="ADVANCED">Advanced</option>
+        </select>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <input id="efComp" name="competency" placeholder="Competency" />
+        <input id="efSkills" name="skills_csv" placeholder="Skills (comma separated)" />
+      </div>
+      <textarea id="efQ" name="question_text" rows="2" required placeholder="Question *"></textarea>
+      <textarea id="efAns" name="reference_answer" rows="3" required placeholder="Expected Answer *"></textarea>
+      <textarea id="efExp" name="detailed_explanation" rows="2" placeholder="Detailed Explanation"></textarea>
+      <input id="efCrit" name="evaluation_criteria" placeholder="Evaluation Criteria" />
+      <textarea id="efSamp" name="sample_answer" rows="2" placeholder="Sample Answer"></textarea>
+      <button type="submit" class="btn">Save Changes</button>
+    </form>
+  </div>
+</div>
+
+<script>
+  function openViewModal(q) {
+    document.getElementById('vmTitle').textContent = q.role_title + ' · ' + q.category + ' · ' + q.difficulty;
+    document.getElementById('vmQ').textContent = q.question_text;
+    document.getElementById('vmAns').textContent = q.reference_answer || '-';
+    document.getElementById('vmExp').textContent = q.detailed_explanation || '-';
+    document.getElementById('vmCrit').textContent = q.evaluation_criteria || '-';
+    document.getElementById('vmSamp').textContent = q.sample_answer || '-';
+    document.getElementById('viewModalBg').style.display = 'flex';
+  }
+  function openEditModal(q) {
+    document.getElementById('editForm').action = '/admin/kb/' + encodeURIComponent(q.job_id) + '/questions/' + encodeURIComponent(q.id) + '/edit';
+    document.getElementById('efCat').value = q.category || 'Technical';
+    document.getElementById('efDiff').value = q.difficulty || 'INTERMEDIATE';
+    document.getElementById('efComp').value = q.competency || 'general';
+    document.getElementById('efSkills').value = (q.skills || []).join(', ');
+    document.getElementById('efQ').value = q.question_text || '';
+    document.getElementById('efAns').value = q.reference_answer || '';
+    document.getElementById('efExp').value = q.detailed_explanation || '';
+    document.getElementById('efCrit').value = q.evaluation_criteria || '';
+    document.getElementById('efSamp').value = q.sample_answer || '';
+    document.getElementById('editModalBg').style.display = 'flex';
+  }
+</script>
 </body>
 </html>

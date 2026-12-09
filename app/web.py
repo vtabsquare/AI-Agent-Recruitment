@@ -3048,14 +3048,39 @@ def create_app(
                 pdf_dest.write_bytes(build_interview_pdf_bytes(rep.summary or {}, ev))
         return RedirectResponse(url=f"/dashboard/{app_id}?msg={quote_plus('Recruiter review saved.')}", status_code=303)
 
+    @app.get("/admin/questions", response_class=HTMLResponse)
+    def admin_questions_index():
+        from app.services.role_kb import list_role_kb
+        with ctx.db.session() as s:
+            roles = list_role_kb(s)
+            first_id = roles[0].job_id if roles else "JOB-DATA-ANALYST"
+        return RedirectResponse(url=f"/admin/kb/{first_id}/questions", status_code=303)
+
     @app.get("/admin/kb/{job_id}/questions", response_class=HTMLResponse)
-    def admin_kb_questions_page(request: Request, job_id: str, qset: str = ""):
+    def admin_kb_questions_page(
+        request: Request,
+        job_id: str,
+        qset: str = "",
+        category: str = "",
+        difficulty: str = "",
+        q: str = "",
+        msg: str = "",
+        err: str = "",
+    ):
         from app.db.models import InterviewQuestion
-        from app.interview.common_bank import common_bank_summary, ensure_common_question_bank
+        from app.interview.common_bank import common_bank_summary, derive_question_category, ensure_common_question_bank
+        from app.interview.enhanced_bank import DIFFICULTIES, QUESTION_CATEGORIES
         from app.interview.question_bank import ensure_role_question_bank
+        from app.services.role_kb import list_role_kb
+
         req_set = qset.strip().upper()
         active_set = req_set if req_set in {"A", "B"} else "COMMON"
+        diff_filter = difficulty.strip().upper() if difficulty.strip().upper() in DIFFICULTIES else ""
+        cat_filter = category.strip() if category.strip() in QUESTION_CATEGORIES else ""
+        search_q = q.strip().lower()
+
         with ctx.db.session() as s:
+            all_roles = list_role_kb(s)
             role_cfg = get_role_kb(s, job_id)
             if active_set in {"A", "B"}:
                 plan, assessments = ensure_role_question_bank(s, job_id=job_id, question_set=active_set)
@@ -3064,24 +3089,76 @@ def create_app(
                 _, assessments = ensure_role_question_bank(s, job_id=job_id, question_set="A")
             bank_summary = common_bank_summary(s, job_id=job_id)
             bank_summary["coding_count"] = len(assessments)
-            qs = list(
+            raw_qs = list(
                 s.scalars(
                     select(InterviewQuestion)
                     .where(InterviewQuestion.plan_id == plan.id)
                     .order_by(InterviewQuestion.sequence.asc())
                 ).all()
             )
+            role_counts = []
+            for r in all_roles:
+                sm = common_bank_summary(s, job_id=r.job_id)
+                role_counts.append({
+                    "job_id": r.job_id,
+                    "title": r.title,
+                    "total": sm["total"],
+                    "basic": sm["difficulty_distribution"]["BASIC"],
+                    "intermediate": sm["difficulty_distribution"]["INTERMEDIATE"],
+                    "advanced": sm["difficulty_distribution"]["ADVANCED"],
+                })
+
+        role_title = role_cfg.title if role_cfg else job_id
+        enriched_qs = []
+        for item in raw_qs:
+            cat = derive_question_category(item)
+            rub = item.rubric if isinstance(item.rubric, dict) else {}
+            if diff_filter and item.difficulty != diff_filter:
+                continue
+            if cat_filter and cat != cat_filter:
+                continue
+            if search_q:
+                hay = f"{item.question_text} {item.reference_answer or ''} {item.competency} {cat} {' '.join(item.skills or [])}".lower()
+                if search_q not in hay:
+                    continue
+            enriched_qs.append({
+                "id": item.id,
+                "sequence": item.sequence,
+                "role_title": role_title,
+                "job_id": job_id,
+                "category": cat,
+                "bank_type": item.bank_type,
+                "difficulty": item.difficulty,
+                "competency": item.competency,
+                "question_text": item.question_text,
+                "reference_answer": item.reference_answer or "",
+                "detailed_explanation": rub.get("detailed_explanation") or item.clarification_notes or item.reference_answer or "",
+                "evaluation_criteria": rub.get("evaluation_criteria") or "; ".join(str(x) for x in (item.expected_key_points or [])[:3]),
+                "sample_answer": rub.get("sample_answer") or item.reference_answer or "",
+                "skills": list(item.skills or []),
+                "is_active": item.is_active,
+            })
+
         return templates.TemplateResponse(
             request,
             "admin_questions.html",
             {
                 "job_id": job_id,
-                "role_title": role_cfg.title if role_cfg else job_id,
+                "role_title": role_title,
                 "active_set": active_set,
                 "bank_summary": bank_summary,
                 "plan": plan,
-                "questions": qs,
+                "questions": enriched_qs,
                 "assessments": assessments,
+                "all_roles": all_roles,
+                "role_counts": role_counts,
+                "categories": QUESTION_CATEGORIES,
+                "difficulties": DIFFICULTIES,
+                "diff_filter": diff_filter,
+                "cat_filter": cat_filter,
+                "search_q": q.strip(),
+                "msg": msg,
+                "err": err,
             },
         )
 
@@ -3093,11 +3170,23 @@ def create_app(
         difficulty: str = Form("INTERMEDIATE"),
         competency: str = Form("general"),
         reference_answer: str = Form(""),
+        category: str = Form(""),
+        detailed_explanation: str = Form(""),
+        evaluation_criteria: str = Form(""),
+        sample_answer: str = Form(""),
+        skills_csv: str = Form(""),
         question_set: str = Form("COMMON"),
     ):
+        from urllib.parse import quote_plus
         from app.interview.common_bank import add_common_question
         from app.interview.question_bank import add_admin_question
         req_set = question_set.strip().upper()
+        if category.strip() and not reference_answer.strip():
+            return RedirectResponse(
+                url=f"/admin/kb/{job_id}/questions?err={quote_plus('Expected answer is required before saving.')}",
+                status_code=303,
+            )
+        skills = [x.strip() for x in skills_csv.split(",") if x.strip()] if skills_csv else None
         with ctx.db.session() as s:
             if req_set in {"A", "B"}:
                 add_admin_question(
@@ -3118,8 +3207,71 @@ def create_app(
                 difficulty=difficulty,
                 competency=competency,
                 reference_answer=reference_answer,
+                category=category,
+                detailed_explanation=detailed_explanation,
+                evaluation_criteria=evaluation_criteria,
+                sample_answer=sample_answer,
+                skills=skills,
             )
-        return RedirectResponse(url=f"/admin/kb/{job_id}/questions", status_code=303)
+        return RedirectResponse(url=f"/admin/kb/{job_id}/questions?msg={quote_plus('Question added to bank.')}", status_code=303)
+
+    @app.post("/admin/kb/{job_id}/questions/{question_id}/edit")
+    def admin_kb_questions_edit(
+        job_id: str,
+        question_id: str,
+        question_text: str = Form(...),
+        difficulty: str = Form("INTERMEDIATE"),
+        category: str = Form("Technical"),
+        competency: str = Form("general"),
+        reference_answer: str = Form(...),
+        detailed_explanation: str = Form(""),
+        evaluation_criteria: str = Form(""),
+        sample_answer: str = Form(""),
+        skills_csv: str = Form(""),
+    ):
+        from urllib.parse import quote_plus
+        from app.interview.common_bank import edit_common_question
+        skills = [x.strip() for x in skills_csv.split(",") if x.strip()] if skills_csv else None
+        try:
+            with ctx.db.session() as s:
+                updated = edit_common_question(
+                    s,
+                    job_id=job_id,
+                    question_id=question_id,
+                    question_text=question_text,
+                    difficulty=difficulty,
+                    category=category,
+                    competency=competency,
+                    reference_answer=reference_answer,
+                    detailed_explanation=detailed_explanation,
+                    evaluation_criteria=evaluation_criteria,
+                    sample_answer=sample_answer,
+                    skills=skills,
+                )
+                if updated is None:
+                    return RedirectResponse(
+                        url=f"/admin/kb/{job_id}/questions?err={quote_plus('Question not found.')}",
+                        status_code=303,
+                    )
+        except ValueError as exc:
+            return RedirectResponse(
+                url=f"/admin/kb/{job_id}/questions?err={quote_plus(str(exc))}",
+                status_code=303,
+            )
+        return RedirectResponse(url=f"/admin/kb/{job_id}/questions?msg={quote_plus('Question updated.')}", status_code=303)
+
+    @app.post("/admin/kb/{job_id}/questions/{question_id}/delete")
+    def admin_kb_questions_delete(job_id: str, question_id: str):
+        from urllib.parse import quote_plus
+        from app.interview.common_bank import delete_common_question
+        with ctx.db.session() as s:
+            ok = delete_common_question(s, job_id=job_id, question_id=question_id)
+        if not ok:
+            return RedirectResponse(
+                url=f"/admin/kb/{job_id}/questions?err={quote_plus('Question not found.')}",
+                status_code=303,
+            )
+        return RedirectResponse(url=f"/admin/kb/{job_id}/questions?msg={quote_plus('Question deleted.')}", status_code=303)
 
     @app.post("/admin/kb/{job_id}/questions/regenerate")
     def admin_kb_questions_regenerate(job_id: str, question_set: str = Form("COMMON")):

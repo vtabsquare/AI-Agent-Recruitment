@@ -27,6 +27,11 @@ from app.db.models import (
     InterviewSession,
     SessionQuestionSet,
 )
+from app.interview.enhanced_bank import (
+    DIFFICULTIES,
+    QUESTION_CATEGORIES,
+    generate_role_matrix_questions,
+)
 from app.interview.question_bank import ensure_role_question_bank
 from app.interview.realistic_qa import get_realistic_coding_for_role, get_realistic_questions_for_role
 from app.services.role_kb import get_role_kb as get_role
@@ -203,15 +208,52 @@ def build_reference_answer(question_text: str, *, skill: str = "", role: str = "
     return answer.strip(), points
 
 
+def derive_question_category(q: InterviewQuestion) -> str:
+    rub = q.rubric if isinstance(q.rubric, dict) else {}
+    cat = rub.get("question_category")
+    if cat in QUESTION_CATEGORIES:
+        return cat
+    qt = (q.question_type or "").lower()
+    if q.question_mode == "CODING" or "coding" in qt or "sql" in qt or "python" in qt:
+        return "Coding / Practical"
+    if "verbal" in qt or "communicat" in qt or "behav" in qt:
+        return "Verbal / Communication"
+    if "scenario" in qt or q.bank_type == "PRACTICAL":
+        return "Scenario-Based"
+    if "problem" in qt:
+        return "Problem Solving"
+    if "industry" in qt or "real-time" in qt:
+        return "Real-Time Industry Scenarios"
+    if "role" in qt:
+        return "Role-Specific Knowledge"
+    return "Technical"
+
+
 def _ensure_reference(q: InterviewQuestion, *, role: str) -> None:
-    if q.reference_answer and q.expected_key_points:
-        return
-    skill = (q.skills or [""])[0] if isinstance(q.skills, list) and q.skills else ""
-    ans, kps = build_reference_answer(q.question_text, skill=skill, role=role)
-    if not q.reference_answer:
-        q.reference_answer = ans
-    if not q.expected_key_points:
-        q.expected_key_points = kps
+    if not q.reference_answer or not q.expected_key_points:
+        skill = (q.skills or [""])[0] if isinstance(q.skills, list) and q.skills else ""
+        ans, kps = build_reference_answer(q.question_text, skill=skill, role=role)
+        if not q.reference_answer:
+            q.reference_answer = ans
+        if not q.expected_key_points:
+            q.expected_key_points = kps
+    rub = dict(q.rubric) if isinstance(q.rubric, dict) else {}
+    changed = False
+    if "question_category" not in rub or rub["question_category"] not in QUESTION_CATEGORIES:
+        rub["question_category"] = derive_question_category(q)
+        changed = True
+    if not rub.get("detailed_explanation") and q.reference_answer:
+        rub["detailed_explanation"] = q.reference_answer
+        changed = True
+    if not rub.get("evaluation_criteria"):
+        pts = q.expected_key_points or []
+        rub["evaluation_criteria"] = "; ".join(str(x) for x in pts[:3]) if pts else "Evaluates technical accuracy, clarity, and practical understanding."
+        changed = True
+    if not rub.get("sample_answer") and q.reference_answer:
+        rub["sample_answer"] = q.reference_answer
+        changed = True
+    if changed:
+        q.rubric = rub
 
 
 # --------------------------------------------------------------------------- common bank
@@ -329,6 +371,43 @@ def ensure_common_question_bank(
         )
         s.add(q)
         existing.append(q)
+
+    for eqa in generate_role_matrix_questions(role_title, skills=skills):
+        key = normalize_prompt(eqa.question)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        seq += 1
+        q = InterviewQuestion(
+            id=f"IQ-{job_id}-ENH-{seq}"[:64],
+            plan_id=common.id,
+            sequence=seq,
+            question_text=eqa.question,
+            spoken_form=eqa.question,
+            competency=eqa.competency,
+            question_type=eqa.category,
+            expected_duration_seconds=180,
+            clarification_notes=eqa.detailed_explanation,
+            mandatory=False,
+            rubric={
+                "question_category": eqa.category,
+                "detailed_explanation": eqa.detailed_explanation,
+                "evaluation_criteria": eqa.evaluation_criteria,
+                "sample_answer": eqa.sample_answer,
+            },
+            language="en",
+            bank_type=eqa.bank_type,
+            difficulty=eqa.difficulty,
+            skills=list(eqa.skills),
+            is_active=True,
+            version=common.version,
+            reference_answer=eqa.expected_answer,
+            expected_key_points=list(eqa.key_points),
+            question_mode=eqa.question_mode,
+        )
+        s.add(q)
+        existing.append(q)
+
     for q in existing:
         _ensure_reference(q, role=role_title)
     s.flush()
@@ -520,6 +599,11 @@ def add_common_question(
     difficulty: str = "INTERMEDIATE",
     competency: str = "general",
     reference_answer: str | None = None,
+    category: str = "",
+    detailed_explanation: str = "",
+    evaluation_criteria: str = "",
+    sample_answer: str = "",
+    skills: list[str] | None = None,
 ) -> InterviewQuestion:
     """Add an approved question with its KB reference answer directly to the role's Common Question Bank."""
     plan = ensure_common_question_bank(s, job_id=job_id)
@@ -532,6 +616,10 @@ def add_common_question(
     ans, kps = build_reference_answer(clean_text, skill=competency, role=role_title)
     if reference_answer and reference_answer.strip():
         ans = reference_answer.strip()
+    cat = category.strip() if category and category.strip() in QUESTION_CATEGORIES else (
+        "Scenario-Based" if bank_type.strip().upper() == "PRACTICAL" else "Technical"
+    )
+    skill_list = [x.strip() for x in (skills or []) if x and x.strip()] or ([competency.strip()] if competency.strip() else [])
     q = InterviewQuestion(
         id=f"IQ-{job_id}-CMN-{seq}"[:64],
         plan_id=plan.id,
@@ -539,15 +627,20 @@ def add_common_question(
         question_text=clean_text,
         spoken_form=clean_text,
         competency=(competency or "general").strip() or "general",
-        question_type="technical",
-        expected_duration_seconds=120,
-        clarification_notes="Explain clearly with a practical example.",
+        question_type=cat,
+        expected_duration_seconds=180,
+        clarification_notes=(detailed_explanation or "Explain clearly with a practical example.").strip(),
         mandatory=False,
-        rubric={"depth": "0-5", "clarity": "0-5"},
+        rubric={
+            "question_category": cat,
+            "detailed_explanation": (detailed_explanation or ans).strip(),
+            "evaluation_criteria": (evaluation_criteria or "Technical accuracy, clarity, and practical depth.").strip(),
+            "sample_answer": (sample_answer or ans).strip(),
+        },
         language="en",
-        bank_type="PRACTICAL" if bank_type.strip().upper() == "PRACTICAL" else "STANDARD",
-        difficulty=difficulty.strip().upper() if difficulty.strip().upper() in {"BASIC", "INTERMEDIATE", "ADVANCED"} else "INTERMEDIATE",
-        skills=[competency] if competency else [],
+        bank_type="PRACTICAL" if bank_type.strip().upper() == "PRACTICAL" or cat in ("Scenario-Based", "Problem Solving", "Real-Time Industry Scenarios", "Coding / Practical") else "STANDARD",
+        difficulty=difficulty.strip().upper() if difficulty.strip().upper() in DIFFICULTIES else "INTERMEDIATE",
+        skills=skill_list,
         is_active=True,
         version=plan.version,
         reference_answer=ans,
@@ -556,6 +649,68 @@ def add_common_question(
     s.add(q)
     s.flush()
     return q
+
+
+def edit_common_question(
+    s: Session,
+    *,
+    job_id: str,
+    question_id: str,
+    question_text: str,
+    difficulty: str,
+    category: str,
+    competency: str,
+    reference_answer: str,
+    detailed_explanation: str = "",
+    evaluation_criteria: str = "",
+    sample_answer: str = "",
+    skills: list[str] | None = None,
+) -> InterviewQuestion | None:
+    q = s.get(InterviewQuestion, question_id)
+    if q is None:
+        return None
+    plan = s.get(InterviewQuestionPlan, q.plan_id)
+    if plan is None or plan.job_id != job_id:
+        return None
+    clean_text = strip_set_prefix(question_text)
+    if not clean_text or not reference_answer.strip():
+        raise ValueError("Question text and expected answer are required.")
+    diff = difficulty.strip().upper()
+    if diff not in DIFFICULTIES:
+        raise ValueError("Difficulty must be BASIC, INTERMEDIATE, or ADVANCED.")
+    cat = category.strip() if category.strip() in QUESTION_CATEGORIES else derive_question_category(q)
+    q.question_text = clean_text
+    q.spoken_form = clean_text
+    q.difficulty = diff
+    q.question_type = cat
+    q.competency = (competency or q.competency or "general").strip()
+    q.reference_answer = reference_answer.strip()
+    if skills is not None:
+        q.skills = [x.strip() for x in skills if x and x.strip()]
+    rub = dict(q.rubric) if isinstance(q.rubric, dict) else {}
+    rub["question_category"] = cat
+    rub["detailed_explanation"] = (detailed_explanation or q.reference_answer).strip()
+    rub["evaluation_criteria"] = (evaluation_criteria or rub.get("evaluation_criteria") or "Technical accuracy and completeness.").strip()
+    rub["sample_answer"] = (sample_answer or q.reference_answer).strip()
+    q.rubric = rub
+    q.bank_type = "PRACTICAL" if cat in ("Scenario-Based", "Problem Solving", "Real-Time Industry Scenarios", "Coding / Practical") else "STANDARD"
+    q.version += 1
+    plan.version += 1
+    s.flush()
+    return q
+
+
+def delete_common_question(s: Session, *, job_id: str, question_id: str) -> bool:
+    q = s.get(InterviewQuestion, question_id)
+    if q is None:
+        return False
+    plan = s.get(InterviewQuestionPlan, q.plan_id)
+    if plan is None or plan.job_id != job_id:
+        return False
+    s.delete(q)
+    plan.version += 1
+    s.flush()
+    return True
 
 
 def regenerate_common_question_bank(s: Session, *, job_id: str) -> InterviewQuestionPlan:

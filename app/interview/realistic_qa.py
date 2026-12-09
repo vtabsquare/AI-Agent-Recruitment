@@ -1183,6 +1183,47 @@ DATA_ANALYST_CODING_QA: list[RealisticCodingQA] = [
         tests=[{"input": [[{"cat": "A", "val": 75}, {"cat": "B", "val": 25}]], "expected": {"A": 75.0, "B": 25.0}}],
         edges=["Zero total"], criteria=["Zero-division safe percentage"], diff="BASIC", cat="Analytics (Python)", skill="Python",
     ),
+    _cqa(
+        "SQL – 7-Day Rolling Revenue & Month-over-Month Growth",
+        "Write a SQL query on `daily_sales(sale_date DATE, revenue NUMERIC)` returning `sale_date`, `revenue`, 7-day rolling sum (`rolling_7d`), and previous-day delta (`dod_delta`) using window functions.",
+        inp="daily_sales rows", out="sale_date, revenue, rolling_7d, dod_delta",
+        constraints="Use standard SQL window frames (`ROWS BETWEEN 6 PRECEDING AND CURRENT ROW` and `LAG`).",
+        lang="sql", langs=("sql", "sql_postgresql"),
+        starter="SELECT sale_date, revenue\nFROM daily_sales\nORDER BY sale_date;",
+        ref_code=(
+            "SELECT sale_date, revenue,\n"
+            "       SUM(revenue) OVER (ORDER BY sale_date ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) AS rolling_7d,\n"
+            "       revenue - COALESCE(LAG(revenue) OVER (ORDER BY sale_date), 0) AS dod_delta\n"
+            "FROM daily_sales\nORDER BY sale_date;"
+        ),
+        explanation="Combines a framed window aggregation for rolling 7-day totals with LAG for day-over-day comparison.",
+        tests=[], edges=["First day has NULL LAG -> COALESCE to 0", "Sparse dates"],
+        criteria=["Correct ROWS BETWEEN 6 PRECEDING frame", "Handles NULL on first row"],
+        diff="ADVANCED", cat="SQL (PostgreSQL)", skill="SQL",
+    ),
+    _cqa(
+        "SQL – Cohort Retention & Top-N Per Group",
+        "Given `orders(order_id, customer_id, category, amount, created_at)`, write a SQL query to return the top 2 highest-spending customers per `category` using `DENSE_RANK()`.",
+        inp="orders rows", out="category, customer_id, total_spend, rnk",
+        constraints="Include ties via `DENSE_RANK()` and exclude NULL categories.",
+        lang="sql", langs=("sql", "sql_postgresql"),
+        starter="WITH spend AS (\n  -- aggregate per category, customer_id\n)\nSELECT * FROM spend;",
+        ref_code=(
+            "WITH spend AS (\n"
+            "  SELECT category, customer_id, SUM(amount) AS total_spend\n"
+            "  FROM orders WHERE category IS NOT NULL\n"
+            "  GROUP BY category, customer_id\n"
+            "), ranked AS (\n"
+            "  SELECT category, customer_id, total_spend,\n"
+            "         DENSE_RANK() OVER (PARTITION BY category ORDER BY total_spend DESC) AS rnk\n"
+            "  FROM spend\n"
+            ")\nSELECT category, customer_id, total_spend, rnk FROM ranked WHERE rnk <= 2;"
+        ),
+        explanation="Aggregates spend per category and customer in a CTE, then partitions DENSE_RANK by category to handle ties cleanly.",
+        tests=[], edges=["Tied top spenders", "NULL category excluded"],
+        criteria=["CTE aggregation before ranking", "DENSE_RANK PARTITION BY category"],
+        diff="ADVANCED", cat="SQL (PostgreSQL)", skill="SQL",
+    ),
 ]
 
 
