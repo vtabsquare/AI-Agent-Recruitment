@@ -734,36 +734,7 @@
                 </form>
               </div>
 
-              <!-- Step 7: Auto-Populated Onboarding Form (Unlocked after Document Verification) -->
-              {% if detail.onboarding.documents_verified and not detail.onboarding.onboarded %}
-                <div style="background:#fff; border:1px solid #2563eb; border-radius:8px; padding:14px; margin-top:12px;">
-                  <strong style="font-size:0.95rem; color:#1e40af;">Onboarding Details Form (Auto-Populated)</strong>
-                  <div class="muted" style="font-size:0.8rem; margin-bottom:10px;">
-                    Candidate: <strong>{{ detail.onboarding.form.candidate_name }}</strong> ({{ detail.onboarding.form.candidate_email }}) &middot;
-                    App ID: <code>{{ detail.onboarding.form.application_id }}</code> &middot;
-                    Documents: <span class="badge badge-ok">{{ detail.onboarding.form.verified_doc_status }}</span>
-                  </div>
-                  <form method="post" action="/dashboard/{{ detail.app.id }}/onboarding/approve-send" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px; font-size:0.84rem;">
-                    <label>Role / Designation *<br /><input name="role_designation" value="{{ detail.onboarding.form.role_designation }}" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label>Department<br /><input name="department" value="{{ detail.onboarding.form.department }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label>Joining Date *<br /><input type="date" name="joining_date" value="{{ detail.onboarding.form.joining_date }}" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label>Work Location / Work Mode *<br /><input name="work_location" value="{{ detail.onboarding.form.work_location }}" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label>Reporting Manager *<br /><input name="reporting_manager" value="{{ detail.onboarding.form.reporting_manager }}" placeholder="Manager Name" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label>Reporting Manager Contact<br /><input name="reporting_manager_contact" value="{{ detail.onboarding.form.reporting_manager_contact }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label>Document Submission Deadline<br /><input type="date" name="document_submission_deadline" value="{{ detail.onboarding.form.document_submission_deadline }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label>Candidate Response Deadline<br /><input type="date" name="candidate_response_deadline" value="{{ detail.onboarding.form.candidate_response_deadline }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label>Document Submission Method<br /><input name="document_submission_method" value="{{ detail.onboarding.form.document_submission_method }}" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label>HR Contact Email *<br /><input type="email" name="hr_contact_email" value="{{ detail.onboarding.form.hr_contact_email }}" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" /></label>
-                    <label style="grid-column:1/-1;">Required Documents<br /><textarea name="required_documents" rows="2" style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;">{{ detail.onboarding.form.required_documents }}</textarea></label>
-                    <label style="grid-column:1/-1;">Onboarding Instructions *<br /><textarea name="onboarding_instructions" rows="2" required style="width:100%; padding:6px 8px; border:1px solid var(--border); border-radius:6px;">{{ detail.onboarding.form.onboarding_instructions }}</textarea></label>
-                    <div style="grid-column:1/-1;">
-                      <button type="submit" class="btn" style="background:#16a34a; color:#fff;">Approve &amp; Send Onboarding Email</button>
-                    </div>
-                  </form>
-                </div>
-              {% endif %}
-
-              <!-- Step 8-9: Confirmed Summary & Further Joining Progress -->
+              <!-- Step 7-8: Confirmed Summary & Further Joining Progress (Unlocked directly after Document Verification) -->
               {% if detail.onboarding.onboarded %}
                 <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:12px; margin-top:12px; font-size:0.86rem;">
                   <strong>Confirmed Onboarding Summary:</strong>

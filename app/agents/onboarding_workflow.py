@@ -458,15 +458,9 @@ def verify_candidate_documents(
             wf["documents_verified"] = True
             wf["documents_verified_at"] = utcnow().strftime("%Y-%m-%d %H:%M UTC")
             wf["documents_verified_by"] = actor
-            wf["status"] = "Onboarding Details"
-            _append_history(wf, "Onboarding Details", actor, note.strip() or "All 3 documents verified; onboarding form unlocked")
             _save_workflow_state(s, app, wf)
             record_event(s, "DOCUMENTS_APPROVED", application_id=app.id, actor=actor, payload={"note": note[:300]})
-            try:
-                publish_status(app.id, "Onboarding Details", stage="DOCUMENTS", detail="All documents verified")
-            except Exception:
-                pass
-            return {"status": "Onboarding Details", "outbox_id": None}
+            return approve_and_send_onboarding(s, ctx, app.id, default_onboarding_form(s, ctx, app), actor=actor)
         _save_workflow_state(s, app, wf)
         record_event(s, "DOCUMENT_APPROVED", application_id=app.id, actor=actor, payload={"doc_key": doc_key})
         return {"status": wf.get("status", "Documents Submitted"), "outbox_id": None}
@@ -478,15 +472,9 @@ def verify_candidate_documents(
         wf["documents_verified"] = True
         wf["documents_verified_at"] = utcnow().strftime("%Y-%m-%d %H:%M UTC")
         wf["documents_verified_by"] = actor
-        wf["status"] = "Onboarding Details"
-        _append_history(wf, "Onboarding Details", actor, note.strip() or "All documents verified; onboarding form unlocked")
         _save_workflow_state(s, app, wf)
         record_event(s, "DOCUMENTS_APPROVED", application_id=app.id, actor=actor, payload={"note": note[:300]})
-        try:
-            publish_status(app.id, "Onboarding Details", stage="DOCUMENTS", detail="Documents verified")
-        except Exception:
-            pass
-        return {"status": "Onboarding Details", "outbox_id": None}
+        return approve_and_send_onboarding(s, ctx, app.id, default_onboarding_form(s, ctx, app), actor=actor)
 
     if act == "REQUEST_CORRECTION":
         targets = [k for k in (correction_docs or []) if k in DOC_LABELS]
@@ -571,7 +559,7 @@ def default_onboarding_form(s: Session, ctx: AppContext, app: Application) -> di
         "department": saved.get("department") or dept,
         "joining_date": saved.get("joining_date") or (now + timedelta(days=14)).strftime("%Y-%m-%d"),
         "work_location": saved.get("work_location") or "Chennai Office (Hybrid)",
-        "reporting_manager": saved.get("reporting_manager") or "",
+        "reporting_manager": saved.get("reporting_manager") or "HR / Reporting Manager",
         "reporting_manager_contact": saved.get("reporting_manager_contact") or hr_email,
         "required_documents": saved.get("required_documents") or "Aadhaar Card; 10th / 12th Marksheet; Degree / Graduation Certificate",
         "onboarding_instructions": saved.get("onboarding_instructions") or "Please report at 9:30 AM on your joining date for induction, badge issuance, and IT setup.",
@@ -752,16 +740,14 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
             "note": uploaded.get("note") or "",
         })
 
-    # Determine 9-step UI progression
+    # Determine 8-step UI progression (Document Verification -> Onboarded -> Joined)
     cur = wf.get("status") or ("Recruiter Approval Pending" if interview_completed else "")
     step_num = 1
     if wf.get("rejected_at"):
         step_num = 3
     elif cur == "Joined":
-        step_num = 9
-    elif cur in ("Onboarded", "Joining Instructions Sent", "Joining Confirmed"):
         step_num = 8
-    elif wf.get("documents_verified") or cur == "Onboarding Details":
+    elif cur in ("Onboarded", "Joining Instructions Sent", "Joining Confirmed") or wf.get("documents_verified"):
         step_num = 7
     elif wf.get("documents_submitted") or cur == "Documents Submitted":
         step_num = 6
@@ -777,9 +763,8 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
         {"n": 4, "label": "Documents Pending"},
         {"n": 5, "label": "Documents Submitted"},
         {"n": 6, "label": "Document Verification"},
-        {"n": 7, "label": "Onboarding Details"},
-        {"n": 8, "label": "Onboarded"},
-        {"n": 9, "label": "Joined"},
+        {"n": 7, "label": "Onboarded"},
+        {"n": 8, "label": "Joined"},
     ]
     for st_item in nine_steps:
         if wf.get("rejected_at") and st_item["n"] > 3:

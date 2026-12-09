@@ -142,7 +142,7 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     )
     c.post(f"/candidate/documents/{app.id}/submit?token={tok}", follow_redirects=False)
 
-    # 5. Recruiter approves all 3 documents individually -> unlocks auto-populated Onboarding Details Form
+    # 5. Recruiter approves all 3 documents individually -> automatically moves to Onboarded & sends email
     for dk in ("aadhaar_card", "marksheet_10_12", "degree_certificate"):
         assert c.post(
             f"/dashboard/{app.id}/onboarding/verify-documents",
@@ -150,9 +150,9 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
             follow_redirects=False,
         ).status_code == 303
     dash_html = c.get(f"/dashboard/{app.id}").text
-    assert "Onboarding Details Form (Auto-Populated)" in dash_html
-    assert 'type="date" name="joining_date"' in dash_html
-    assert "Data Analyst" in dash_html
+    assert "7. Onboarding Details" not in dash_html
+    assert "7. Onboarded" in dash_html and "8. Joined" in dash_html
+    assert "Confirmed Onboarding Summary:" in dash_html
 
     # 6. Recruiter approves & sends final onboarding email -> Onboarded + exact message
     r_onb = c.post(
@@ -183,7 +183,7 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     rec_onb_mails = h.outbox("recruiter_status_notification")
     assert len(rec_onb_mails) == 1 and rec_onb_mails[0].status == "SENT"
     assert "Onboarded" in rec_onb_mails[0].subject
-    assert "2027-01-15" in rec_onb_mails[0].body_text and app.id in rec_onb_mails[0].body_text
+    assert app.id in rec_onb_mails[0].body_text
 
     # 7. Further joining status updates sync dashboard, emails, and Candidate Status Portal
     r_upd = c.post(f"/dashboard/{app.id}/onboarding/status", data={"status": "Joined", "note": "Stage: Joined"}, follow_redirects=False)
@@ -193,7 +193,7 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     rec_all_mails = h.outbox("recruiter_status_notification")
     assert len(rec_all_mails) == 2 and rec_all_mails[-1].status == "SENT"
     assert "Joined" in rec_all_mails[-1].subject
-    assert "2027-01-15" in rec_all_mails[-1].body_text and app.reply_to_addr in rec_all_mails[-1].body_text
+    assert app.id in rec_all_mails[-1].body_text and app.reply_to_addr in rec_all_mails[-1].body_text
 
     # Duplicate Joined post does not send duplicate recruiter email
     assert c.post(f"/dashboard/{app.id}/onboarding/status", data={"status": "Joined"}, follow_redirects=False).status_code == 303
