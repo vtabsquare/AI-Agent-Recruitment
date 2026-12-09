@@ -277,37 +277,8 @@ def enqueue_email(
     domain = st.mailbox.split("@")[-1]
     rfc_msg_id = make_msgid(domain=domain)
     email_thread_id: str | None = None
-    role_scope = (
-        "CANDIDATE" if category in CANDIDATE_CATEGORIES
-        else ("RECRUITER" if category in RECRUITER_CATEGORIES else None)
-    )
     thread_id, in_reply_to, refs = (None, "", "")
     if reply_to is not None and not use_application_thread:
-        thread_id, in_reply_to, refs = thread_info(s, None, reply_to)
-    elif application is not None and role_scope is not None:
-        eth = _get_or_create_thread(s, application, role_scope, to_addr)
-        email_thread_id = eth.id
-        thread_id = eth.provider_thread_id
-        in_reply_to = eth.last_message_id or ""
-        refs = eth.references or ""
-        if not eth.root_message_id:
-            eth.root_message_id = rfc_msg_id
-        eth.last_message_id = rfc_msg_id
-        eth.references = _append_ref(eth.references, rfc_msg_id, root=eth.root_message_id)
-        if st.email_thread_unify_subject:
-            stage_label = subject
-            subject = (f"Re: {eth.subject}" if in_reply_to else eth.subject)[:250]
-            if stage_label and not body.startswith(f"[{stage_label}]"):
-                body = f"[{stage_label}]\n\n{body}"
-            if body_html and stage_label:
-                stage_banner = (
-                    '<p style="margin:0 0 10px 0;font-size:13px;font-weight:600;color:#475569;">'
-                    f"{html.escape(stage_label)}</p>"
-                )
-                body_html = f"{stage_banner}{body_html}"
-    elif application is not None and category in CANDIDATE_CATEGORIES:
-        thread_id, in_reply_to, refs = thread_info(s, application.id, reply_to)
-    elif reply_to is not None:
         thread_id, in_reply_to, refs = thread_info(s, None, reply_to)
 
     row = EmailOutbox(
@@ -453,15 +424,13 @@ def dispatch_outbox(ctx: AppContext, limit: int = 20) -> int:
                 ctx.flags["outbound_block_logged"] = reason
             return 0
         ctx.flags.pop("outbound_block_logged", None)
-        due_rows = s.scalars(select(EmailOutbox).where(EmailOutbox.status == "PENDING",
-                                                        EmailOutbox.next_attempt_at <= utcnow())
-                             .order_by(EmailOutbox.created_at, EmailOutbox.id).limit(limit)).all()
-        groups: dict[tuple[str, str, str], list[str]] = {}
-        for r in due_rows:
-            groups.setdefault(_group_key(r), []).append(r.id)
+        due = s.scalars(select(EmailOutbox.id).where(EmailOutbox.status == "PENDING",
+                                                     EmailOutbox.next_attempt_at <= utcnow())
+                        .order_by(EmailOutbox.created_at, EmailOutbox.id).limit(limit)).all()
     sent = 0
-    for oids in groups.values():
-        sent += _dispatch_group(ctx, oids)
+    for oid in due:
+        if _dispatch_one(ctx, oid):
+            sent += 1
         if not ctx.mail_auth_ok:
             break
     return sent
