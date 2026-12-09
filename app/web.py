@@ -614,10 +614,22 @@ def create_app(
     def root_head() -> Response:
         return Response(status_code=200)
 
+    @app.api_route("/favicon.ico", methods=["GET", "HEAD"])
+    def favicon() -> Response:
+        return Response(status_code=204)
+
     @app.post("/emails/poll")
     def poll_emails_now() -> RedirectResponse:
         orch.run_until_idle()
         return RedirectResponse(url="/dashboard", status_code=303)
+
+    @app.head("/dashboard")
+    def dashboard_head() -> Response:
+        return Response(status_code=200)
+
+    @app.head("/dashboard/{app_id}")
+    def dashboard_detail_head(app_id: str) -> Response:
+        return Response(status_code=200)
 
     @app.get("/dashboard", response_class=HTMLResponse)
     def dashboard(request: Request, status: str = "", msg: str = "", err: str = ""):
