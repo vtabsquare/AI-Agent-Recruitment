@@ -1882,19 +1882,34 @@ def create_app(
 
     def _confirm_page(request: Request, s, aar, *, token: str, error: str = "", success: str = "",
                       status_code: int = 200):
-        from app.db.models import InterviewRound, SchedulingRequest
+        from app.db.models import Interview, InterviewRound, SchedulingRequest
+        from app.scheduling.core import round_tz
         from app.scheduling.default_slots import pending_selection
+        from app.scheduling.timeutil import fmt_range
         req = s.get(SchedulingRequest, aar.scheduling_request_id)
         app_obj = s.get(Application, aar.application_id)
         rnd = s.get(InterviewRound, req.interview_round_id)
         job = s.get(JobOpening, app_obj.job_id) if app_obj.job_id else None
         cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+        iv = s.scalar(select(Interview).where(
+            Interview.scheduling_request_id == req.id, Interview.status == "SCHEDULED"
+        ))
+        confirmed_info = None
+        if iv is not None:
+            from app.scheduling.agent import _live_recruiter_url
+            rec_url = _live_recruiter_url(ctx, s, iv, aar.admin_email) or iv.meet_url or ""
+            confirmed_info = {
+                "id": iv.id,
+                "when": fmt_range(iv.start_utc, iv.end_utc, round_tz(rnd)),
+                "meet_url": rec_url,
+            }
         return templates.TemplateResponse(request, "scheduling_confirm.html", {
             "token": token,
             "candidate_name": safe_name(cand.full_name if cand else None),
             "candidate_email": app_obj.reply_to_addr or "", "job_title": job.title if job else "Role",
             "round_name": rnd.name, "request_ref": req.id, "application_id": app_obj.id,
             "selection": pending_selection(s, app_obj.id), "aar_status": aar.status,
+            "confirmed_info": confirmed_info,
             "error": error, "success": success,
         }, status_code=status_code)
 
@@ -1917,6 +1932,7 @@ def create_app(
         from app.scheduling.default_slots import SchedulingError as _SE, confirm_interview, decline_selection
         form = await request.form()
         token, action = str(form.get("token", "")), str(form.get("action", ""))
+        confirmed = False
         with ctx.db.session() as s:
             aar = _aar_from_token(s, token)
             if aar is None or aar.purpose != "CANDIDATE_SELECTION":
@@ -1929,6 +1945,7 @@ def create_app(
             try:
                 if action == "confirm":
                     iv = confirm_interview(ctx, s, req, actor=aar.admin_email)
+                    confirmed = iv is not None
                     msg = ("Interview confirmed. The slot is permanently reserved and confirmation emails have been "
                            "sent to the candidate and the recruiter." + (f" Interview ID: {iv.id}" if iv else ""))
                 elif action == "decline":
@@ -1938,6 +1955,14 @@ def create_app(
                     return _confirm_page(request, s, aar, token=token, error="Unknown action.", status_code=400)
             except _SE as exc:
                 return _confirm_page(request, s, aar, token=token, error=str(exc), status_code=409)
+        if confirmed:
+            from app.agents.communication import dispatch_outbox
+            try:
+                dispatch_outbox(ctx, limit=10)
+            except Exception as exc:
+                log.warning("Post-confirm outbox dispatch deferred: %s", exc)
+        with ctx.db.session() as s:
+            aar = _aar_from_token(s, token)
             return _confirm_page(request, s, aar, token=token, success=msg)
 
     @app.get("/scheduling/candidate", response_class=HTMLResponse)
@@ -2373,6 +2398,7 @@ def create_app(
         form = await request.form()
         action = str(form.get("action", "confirm"))
         back = f"/dashboard/{app_id}"
+        confirmed = False
         try:
             with ctx.db.session() as s:
                 req = s.get(SchedulingRequest, str(form.get("request_id", "")))
@@ -2383,10 +2409,17 @@ def create_app(
                     decline_selection(ctx, s, req, actor=actor, reason=str(form.get("reason", "")))
                     msg = "Slot released - pick another date and send fresh slots"
                 else:
-                    confirm_interview(ctx, s, req, actor=actor)
+                    iv = confirm_interview(ctx, s, req, actor=actor)
+                    confirmed = iv is not None
                     msg = "Interview confirmed and confirmation emails sent"
         except _SE as exc:
             return RedirectResponse(url=f"{back}?err={quote_plus(str(exc))}#interview-scheduling", status_code=303)
+        if confirmed:
+            from app.agents.communication import dispatch_outbox
+            try:
+                dispatch_outbox(ctx, limit=10)
+            except Exception as exc:
+                log.warning("Post-confirm outbox dispatch deferred for %s: %s", app_id, exc)
         return RedirectResponse(url=f"{back}?msg={quote_plus(msg)}#interview-scheduling", status_code=303)
 
     @app.post("/dashboard/{app_id}/scheduling/resend")

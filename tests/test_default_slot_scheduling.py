@@ -290,3 +290,52 @@ def test_email_reply_acceptance_only_holds_the_slot(h):
     with h.ctx.db.session() as s:
         assert s.scalar(select(Interview).where(Interview.application_id == app_a.id)) is None
     assert h.outbox("sched_admin_candidate_selected", to=ADMIN)
+
+
+def test_confirm_interview_transitions_immediately_and_preserves_hold_on_retry(h, monkeypatch):
+    """Confirm Interview immediately transitions app & req, creates VTab session, sends emails, and preserves hold on error."""
+    from app.db.models import Application, InterviewSession
+    from app.domain.states import AppState
+    from app.scheduling.agent import CalendarRetry
+
+    h.settings.meeting_provider = "jitsi"
+    client = _client(h)
+    app_a = _apply(h, "c.a@example.org", "Charan Arun")
+    day = _weekday(3)
+    assert _send(client, _admin_token(h, app_a.id), day, keys=("MORNING",)).status_code == 200
+    assert client.post("/scheduling/candidate", data={"token": _offer_token(h, "c.a@example.org"),
+                                                      "selection": "option_1"}).status_code == 200
+    req_id = _req(h, app_a.id).id
+
+    # 1. Transient CalendarRetry must NOT mark reservation CONFIRMED or lose the hold
+    import app.scheduling.agent as sched_agent
+    orig_book = sched_agent._book
+
+    def _boom(*a, **kw):
+        raise CalendarRetry("simulated temporary calendar outage")
+
+    monkeypatch.setattr(sched_agent, "_book", _boom)
+    r_err = client.post(f"/dashboard/{app_a.id}/scheduling/confirm",
+                        data={"request_id": req_id, "action": "confirm"}, follow_redirects=False)
+    assert r_err.status_code == 303 and "err=" in r_err.headers["location"]
+    assert [(x.status, x.interview_id) for x in _reservations(h)] == [("HELD", None)]
+
+    # 2. Retry succeeds: DB, VTab link, emails, and dashboard status all update immediately without background sync
+    monkeypatch.setattr(sched_agent, "_book", orig_book)
+    r_ok = client.post(f"/dashboard/{app_a.id}/scheduling/confirm",
+                       data={"request_id": req_id, "action": "confirm"}, follow_redirects=False)
+    assert r_ok.status_code == 303 and "msg=" in r_ok.headers["location"]
+
+    with h.ctx.db.session() as s:
+        app_row = s.get(Application, app_a.id)
+        assert app_row.state == AppState.INTERVIEW_SCHEDULED.value
+        assert _req(h, app_a.id).status == SchedState.INTERVIEW_SCHEDULED.value
+        iv = s.scalar(select(Interview).where(Interview.application_id == app_a.id, Interview.status == "SCHEDULED"))
+        assert iv is not None and iv.meet_url
+        sess = s.scalar(select(InterviewSession).where(InterviewSession.interview_id == iv.id))
+        assert sess is not None
+
+    cand_mail = h.outbox("sched_candidate_confirmation_live", to="c.a@example.org")
+    rec_mail = h.outbox("sched_interviewer_confirmation_live", to=ADMIN)
+    assert cand_mail and cand_mail[-1].status == "SENT"
+    assert rec_mail and rec_mail[-1].status == "SENT" and rec_mail[-1].attachment_paths

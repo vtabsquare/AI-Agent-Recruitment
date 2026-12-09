@@ -544,7 +544,14 @@ def _selection_parts(s: Session, req: SchedulingRequest):
 def confirm_interview(ctx: AppContext, s: Session, req: SchedulingRequest, *, actor: str) -> Interview | None:
     """Recruiter "Confirm Interview": reserve permanently, create Interview + InterviewSession, send emails."""
     from app.scheduling.agent import CalendarRetry, _book
-    from app.services.workflow import enqueue_task
+    from app.services.workflow import ConcurrentModification
+
+    # Idempotency guard: if already confirmed & booked, return existing Interview without duplicating emails.
+    if SchedState(req.status) in (Q.INVITATION_PENDING, Q.INTERVIEW_SCHEDULED):
+        existing_iv = s.scalar(select(Interview).where(Interview.scheduling_request_id == req.id,
+                                                        Interview.status == "SCHEDULED"))
+        if existing_iv is not None:
+            return existing_iv
 
     res, slot = _selection_parts(s, req)
     rnd = s.get(InterviewRound, req.interview_round_id)
@@ -566,14 +573,42 @@ def confirm_interview(ctx: AppContext, s: Session, req: SchedulingRequest, *, ac
     s.flush()
     try:
         _book(ctx, s, req, slot)
-    except CalendarRetry:
-        enqueue_task(s, "BOOK_INTERVIEW", {"request_id": req.id, "slot_id": slot.id},
-                     idempotency_key=f"book:{req.id}:{slot.id}", application_id=req.application_id, max_attempts=8)
+    except CalendarRetry as exc:
+        log.warning("Calendar retry during confirm_interview for %s: %s", req.id, exc)
+        _restore_hold(s, res.id, req.id)
+        raise SchedulingError(
+            "Calendar service is temporarily unavailable; the slot hold is preserved so you can retry."
+        ) from exc
+    except ConcurrentModification as exc:
+        _restore_hold(s, res.id, req.id)
+        raise SchedulingError("Another booking is already in progress for this interview round.") from exc
+    except Exception as exc:
+        log.exception("Unexpected error during confirm_interview for %s: %s", req.id, exc)
+        _restore_hold(s, res.id, req.id)
+        raise SchedulingError(f"Could not complete interview confirmation: {exc}") from exc
+
     iv = s.scalar(select(Interview).where(Interview.scheduling_request_id == req.id,
                                           Interview.slot_id == slot.id))
-    if iv is not None:
-        res.interview_id = iv.id
+    if iv is None:
+        _restore_hold(s, res.id, req.id)
+        raise SchedulingError(
+            f"Interview booking could not be finalized (request status: {req.status}); please check calendar settings and retry."
+        )
+    res.interview_id = iv.id
     return iv
+
+
+def _restore_hold(s: Session, res_id: str, req_id: str) -> None:
+    """Keep the slot HELD and request PENDING when booking fails partway after _book()'s early commit."""
+    s.execute(update(InterviewSlotReservation).where(
+        InterviewSlotReservation.id == res_id, InterviewSlotReservation.interview_id.is_(None),
+    ).values(status="HELD", confirmed_by=None, confirmed_at=None, updated_at=utcnow()))
+    s.execute(update(AdminAvailabilityRequest).where(
+        AdminAvailabilityRequest.scheduling_request_id == req_id,
+        AdminAvailabilityRequest.purpose == SELECTION_PURPOSE,
+        AdminAvailabilityRequest.status == "RESPONDED",
+    ).values(status="PENDING", responded_at=None, response_summary=None))
+    s.commit()
 
 
 def decline_selection(ctx: AppContext, s: Session, req: SchedulingRequest, *, actor: str,

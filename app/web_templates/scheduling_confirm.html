@@ -34,6 +34,15 @@
     <div class="body">
       {% if error %}<div class="alert err">{{ error }}</div>{% endif %}
       {% if success %}<div class="alert ok"><strong>{{ success }}</strong></div>{% endif %}
+      {% if confirmed_info %}
+        <div class="slot">
+          <div><strong>Confirmed Interview:</strong> {{ confirmed_info.when }}</div>
+          <div><strong>Interview ID:</strong> {{ confirmed_info.id }}</div>
+          {% if confirmed_info.meet_url %}
+            <div style="margin-top:6px;"><strong>VTab Meeting Link:</strong> <a href="{{ confirmed_info.meet_url }}">{{ confirmed_info.meet_url }}</a></div>
+          {% endif %}
+        </div>
+      {% endif %}
       <div class="info">
         <div><strong>Candidate:</strong> {{ candidate_name }} ({{ candidate_email }})</div>
         <div><strong>Position:</strong> {{ job_title }} ({{ round_name }})</div>

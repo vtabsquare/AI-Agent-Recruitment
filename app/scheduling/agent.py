@@ -918,6 +918,9 @@ def _book(ctx: AppContext, s: Session, req: SchedulingRequest, slot: AdminAvaila
     if SchedState(req.status) != Q.INVITATION_PENDING:
         walk(s, req, *([Q.BOOKING_IN_PROGRESS] if SchedState(req.status) == Q.BOOKING_RETRY_PENDING else []),
              Q.INVITATION_PENDING, reason="calendar event + Meet link verified")
+    if app.state != AppState.INTERVIEW_SCHEDULED.value:
+        app_to(s, app, AppState.INTERVIEW_SCHEDULED, reason=f"interview {iv.id} confirmed",
+               event_type="INTERVIEW_SCHEDULED")
     sched_event(s, app.id, "INTERVIEW_BOOKED", req=req, payload={"interview": iv.id, "event": iv.calendar_event_id,
                                                                  "meet": iv.meet_url, "rescheduled_from": prev.id if prev else None})
     send_interview_confirmation(ctx, s, app, rnd, iv, job, rescheduled=prev is not None)
@@ -1036,8 +1039,9 @@ def _on_confirmation_sent(s: Session, ctx: AppContext, outbox: EmailOutbox) -> N
         att.invitation_status = "SENT"
     if req and SchedState(req.status) == Q.INVITATION_PENDING:
         sched_transition(s, req, Q.INTERVIEW_SCHEDULED, reason="confirmation delivered to candidate")
-    app_to(s, app, AppState.INTERVIEW_SCHEDULED, reason=f"interview {iv.id} confirmed",
-           event_type="INTERVIEW_SCHEDULED")
+    if app and app.state != AppState.INTERVIEW_SCHEDULED.value:
+        app_to(s, app, AppState.INTERVIEW_SCHEDULED, reason=f"interview {iv.id} confirmed",
+               event_type="INTERVIEW_SCHEDULED")
     live("Interview Scheduled", f"Confirmation + Meet link delivered ({iv.id})", app=app,
          cand=candidate_name(s, app), level="SUCCESS", status="Interview Scheduled")
 
