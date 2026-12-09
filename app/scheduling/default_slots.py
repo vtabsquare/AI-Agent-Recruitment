@@ -25,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import DateTime, and_, bindparam, select, text, update
+from sqlalchemy import DateTime, String, and_, bindparam, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -265,8 +265,20 @@ def hold_slot(ctx: AppContext, s: Session, req: SchedulingRequest, slot: AdminAv
         "SELECT :id, :rk, :sd, :sk, :st, :en, :tz, :app, :req, :slot, 'HELD', :by, :now, :now "
         "WHERE NOT EXISTS (SELECT 1 FROM interview_slot_reservations r WHERE r.resource_key = :rk "
         "AND r.status IN ('HELD','CONFIRMED') AND r.start_utc < :en AND r.end_utc > :st)"
-    ).bindparams(bindparam("st", type_=DateTime()), bindparam("en", type_=DateTime()),
-                 bindparam("now", type_=DateTime()))  # same on-disk datetime format as the ORM columns
+    ).bindparams(
+        bindparam("id", type_=String(64)),
+        bindparam("rk", type_=String(320)),
+        bindparam("sd", type_=String(10)),
+        bindparam("sk", type_=String(32)),
+        bindparam("st", type_=DateTime()),
+        bindparam("en", type_=DateTime()),
+        bindparam("tz", type_=String(64)),
+        bindparam("app", type_=String(64)),
+        bindparam("req", type_=String(64)),
+        bindparam("slot", type_=String(64)),
+        bindparam("by", type_=String(320)),
+        bindparam("now", type_=DateTime()),
+    )  # explicit types prevent PostgreSQL AmbiguousParameter (text vs varchar) on reused :rk / :st / :en
     try:
         if s.get_bind().dialect.name == "postgresql":
             with s.begin_nested():  # savepoint: a lost race must not poison the caller's transaction
