@@ -57,7 +57,7 @@ class GeminiLLM(LLMClient):
         self.client = genai.Client(api_key=settings.gemini_api_key)
         self.model = settings.gemini_model
 
-    _FALLBACK_MODELS = ("gemini-2.5-flash-lite", "gemini-2.0-flash")
+    _FALLBACK_MODELS = ("gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash")
 
     def _call_model(self, model_name: str, system: str, content: str, schema: type[BaseModel] | None) -> str:
         from google.genai import types
@@ -99,7 +99,10 @@ class GeminiLLM(LLMClient):
             except Exception as e:
                 last_exc = e
                 msg = str(e).lower()
-                transient = any(k in msg for k in ("503", "unavailable", "high demand", "overloaded", "429", "resource_exhausted"))
+                transient = any(k in msg for k in (
+                    "503", "unavailable", "high demand", "overloaded", "429", "resource_exhausted",
+                    "404", "not_found", "not found", "no longer available",
+                ))
                 if transient and idx < len(candidates) - 1:
                     log.warning("Gemini model %s unavailable (%s); falling back to %s", m, str(e)[:120], candidates[idx + 1])
                     continue
