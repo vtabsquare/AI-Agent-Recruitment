@@ -1,0 +1,81 @@
+{# Review Update Part 2: AI Auto-Pilot evaluation + optional manual evaluation (Section 6C). Expects `ai` #}
+{% set ap = ai.ap %}
+<div id="ai-evaluation" style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px 14px; margin-bottom:12px; font-size:0.86rem;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+    <strong style="font-size:0.95rem;">AI Evaluation &amp; Recruiter Review</strong>
+    <span>
+      <span class="badge {% if ap.route == 'MANUAL_REVIEW' or ap.route == 'INSUFFICIENT_EVIDENCE' %}badge-warn{% elif ap.route == 'AI_HOLD' %}badge-web{% else %}badge-bad{% endif %}">{{ ai.status or ai.review_status }}</span>
+      <a class="btn btn-sec btn-sm" href="{{ ai.pdf_url }}">Evaluation PDF</a>
+    </span>
+  </div>
+
+  <table style="width:100%; border-collapse:collapse; margin-top:8px; font-size:0.84rem;">
+    <thead><tr style="background:#f1f5f9;"><th style="text-align:left; padding:5px 8px;">Category</th><th style="text-align:left; padding:5px 8px;">Priority</th><th style="text-align:left; padding:5px 8px;">Weight</th><th style="text-align:left; padding:5px 8px;">Score</th></tr></thead>
+    <tbody>
+      {% for c in ap.categories %}
+        <tr style="border-bottom:1px solid #eef2f7;{% if c.key == 'education' %} color:#94a3b8;{% endif %}">
+          <td style="padding:5px 8px;">{{ c.label }}</td>
+          <td style="padding:5px 8px;">{{ c.priority }}</td>
+          <td style="padding:5px 8px;">{{ '%g'|format(c.weight) }}</td>
+          <td style="padding:5px 8px; font-weight:600;">{% if c.pct is not none %}{{ c.pct }}%{% elif c.key == 'education' %}not scored{% else %}no evidence{% endif %}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if ap.technical_detail %}
+    <div class="muted" style="margin-top:6px;">Technical detail:
+      {% for k, v in ap.technical_detail.items() %}{{ k }} {{ v }}/10{% if not loop.last %} &middot; {% endif %}{% endfor %}</div>
+  {% endif %}
+  <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+    <span>Overall weighted score: <strong>{{ ap.overall_pct }}%</strong> ({{ ap.total_score }}/{{ ap.max_score }})</span>
+    <span class="badge">{{ ap.performance_category }}</span>
+    <span>AI Recommendation:</span>
+    <span class="badge {% if ap.recommendation == 'Recommended' %}badge-ok{% elif ap.recommendation == 'Hold' %}badge-warn{% else %}badge-bad{% endif %}">{{ ap.recommendation }}</span>
+    <span class="muted">Threshold {{ '%g'|format(ap.threshold_pct) }}%</span>
+  </div>
+  {% for r in ap.rationale %}<div class="muted" style="font-size:0.8rem; margin-top:2px;">&bull; {{ r }}</div>{% endfor %}
+  <div style="margin-top:6px;"><strong>Recruiter Review:</strong> {{ ai.review_status }}</div>
+
+  {% set me = ai.manual %}
+  {% if me.reviewed_by %}
+    <div style="margin-top:8px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:8px 10px;">
+      <strong>Manual evaluation</strong> by {{ me.reviewed_by }} ({{ me.reviewed_at }}):
+      {% if me.performance_category %} category <strong>{{ me.performance_category }}</strong>;{% endif %}
+      {% if me.recommendation_override %} recommendation <strong>{{ me.recommendation_override }}</strong>{% if me.overridden %} (AI said {{ me.ai_recommendation }}){% endif %};{% endif %}
+      {% if me.final_decision %} final decision <strong>{{ me.final_decision }}</strong>{% endif %}
+      {% if me.feedback %}<div class="muted" style="margin-top:3px;">{{ me.feedback }}</div>{% endif %}
+    </div>
+  {% endif %}
+
+  <details style="margin-top:8px;" {% if ap.route == 'MANUAL_REVIEW' and not ai.decided %}open{% endif %}>
+    <summary style="cursor:pointer; font-weight:600;">Manual evaluation (optional)</summary>
+    <form method="post" action="/dashboard/{{ detail.app.id }}/manual-evaluation" style="margin-top:8px; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; align-items:end;">
+      <input type="hidden" name="session_id" value="{{ ai.session_id }}" />
+      <label style="font-size:0.8rem;">Reviewer e-mail
+        <input name="reviewed_by" required value="{{ me.reviewed_by or '' }}" style="width:100%; padding:5px 8px; border:1px solid #cbd5e1; border-radius:6px;" /></label>
+      <label style="font-size:0.8rem;">Performance category
+        <select name="performance_category" style="width:100%; padding:5px 8px; border:1px solid #cbd5e1; border-radius:6px;">
+          <option value="">- keep AI ({{ ap.performance_category }}) -</option>
+          {% for c in ai.categories %}<option value="{{ c }}" {% if me.performance_category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+        </select></label>
+      <label style="font-size:0.8rem;">Recommendation (override)
+        <select name="recommendation_override" style="width:100%; padding:5px 8px; border:1px solid #cbd5e1; border-radius:6px;">
+          <option value="">- keep AI ({{ ap.recommendation }}) -</option>
+          {% for r in ai.recommendations %}<option value="{{ r }}" {% if me.recommendation_override == r %}selected{% endif %}>{{ r }}</option>{% endfor %}
+        </select></label>
+      {% if not ai.decided %}
+        <label style="font-size:0.8rem;">Final decision
+          <select name="final_decision" style="width:100%; padding:5px 8px; border:1px solid #cbd5e1; border-radius:6px;">
+            <option value="">- not yet -</option>
+            <option value="APPROVE">Approve / Selected (starts document verification)</option>
+            <option value="REJECT">Reject (sends the rejection e-mail)</option>
+            <option value="HOLD">Hold</option>
+          </select></label>
+      {% endif %}
+      <label style="font-size:0.8rem; grid-column:1/-1;">Recruiter feedback
+        <textarea name="feedback" rows="2" style="width:100%; padding:5px 8px; border:1px solid #cbd5e1; border-radius:6px;">{{ me.feedback or '' }}</textarea></label>
+      <div style="grid-column:1/-1;"><button type="submit" class="btn btn-primary btn-sm">Save Manual Evaluation</button>
+        <span class="muted" style="font-size:0.78rem;">Overrides and final decisions need an authorized reviewer.</span></div>
+    </form>
+  </details>
+</div>

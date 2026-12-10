@@ -676,7 +676,9 @@ def test_verbal_and_coding_dynamic_switch_selection_and_scoring(h):
     assert rep["coding_questions"][0]["code_evaluation"]["execution_status"] in {"sandbox_executed", "static_analysis"}
     pdf = rec.get(f"/dashboard/{app.id}/interview/{sid}/live-report.pdf")
     assert pdf.status_code == 200 and b"3A. Verbal Interview Evaluation" in pdf.content and b"3B. Coding Interview Evaluation" in pdf.content
-    assert "Interview Completed" in rec.get("/dashboard").text
+    # Review Update Part 2: after the interview the AI Auto-Pilot routes the candidate (Manual Review / AI Hold ...)
+    listing = rec.get("/dashboard").text
+    assert "Manual Review" in listing or "AI Recommendation:" in listing
     detail_after = rec.get(f"/dashboard/{app.id}").text
     assert "Interview Completed" in detail_after and "COMPLETED" in detail_after
 

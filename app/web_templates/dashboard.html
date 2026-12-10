@@ -664,6 +664,9 @@
               {% endfor %}
             </div>
 
+            <!-- Review Update Part 2: AI Auto-Pilot evaluation + optional manual evaluation -->
+            {% if detail.ai_eval %}{% with ai = detail.ai_eval %}{% include "_ai_evaluation_panel.html" %}{% endwith %}{% endif %}
+
             <!-- Step 2: Recruiter Evaluation Review & Approve / Reject -->
             {% if detail.eval_summary %}
               <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:0.85rem;">

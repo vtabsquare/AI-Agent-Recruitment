@@ -1091,7 +1091,10 @@ class InterviewService:
         sess.completed_at = sess.completed_at or _utcnow()
         return self.generate_report(s, sess, actor=actor)
 
-    def generate_report(self, s: Session, sess: InterviewSession, *, actor: str = "system") -> InterviewReport:
+    def generate_report(self, s: Session, sess: InterviewSession, *, actor: str = "system",
+                        notify: bool | None = None) -> InterviewReport:
+        """notify=None: the Phase 3 admin e-mail is sent unless the consolidated evaluation e-mail (Review Update
+        Part 2) replaces it - i.e. CONSOLIDATED_EVALUATION_EMAIL=true and Phase 4 will send the single e-mail."""
         existing = s.scalar(select(InterviewReport).where(InterviewReport.interview_session_id == sess.id))
         app = s.get(Application, sess.application_id)
         cand = s.get(Candidate, app.candidate_id) if app else None
@@ -1253,7 +1256,10 @@ class InterviewService:
 
         if IS(sess.status) in {IS.INTERVIEW_COMPLETED, IS.ARTIFACTS_PENDING, IS.REPORT_PENDING}:
             self._transition(s, sess, IS.REPORT_READY, actor=actor)
-        self._enqueue_admin_report_email(s, sess, rep, evaluation)
+        if notify is None:
+            notify = not (self.ctx.settings.consolidated_evaluation_email and self.ctx.settings.evaluation_enabled)
+        if notify:
+            self._enqueue_admin_report_email(s, sess, rep, evaluation)
         return rep
 
     def _enqueue_admin_report_email(

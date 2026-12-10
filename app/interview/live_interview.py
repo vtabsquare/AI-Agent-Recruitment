@@ -1016,6 +1016,8 @@ class LiveInterviewService:
             logging.getLogger("agent.phase4").warning("Evaluation trigger for %s deferred to sweep: %s", sess.id, e)
 
     def build_live_evaluation(self, s: Session, sess: InterviewSession) -> dict:
+        from app.interview.ai_question_gen import section_of
+        from app.interview.autopilot import weighted_evaluation
         from app.interview.live_evaluator import suitability_recommendation
 
         app = s.get(Application, sess.application_id)
@@ -1061,6 +1063,7 @@ class LiveInterviewService:
                 "order_index": r.sequence,
                 "question_id": r.question_id,
                 "question_mode": getattr(r, "question_mode", "VERBAL") or "VERBAL",
+                "section": section_of(r),
                 "programming_language": getattr(a, "submitted_language", None) or getattr(r, "programming_language", None),
                 "question": r.question_text,
                 "difficulty": r.difficulty,
@@ -1115,6 +1118,8 @@ class LiveInterviewService:
             per_question=per_q,
             llm=getattr(self.ctx, "llm", None),
         )
+        # Review Update Part 2 / Section 5: holistic weighted AI Auto-Pilot evaluation (education is never scored)
+        autopilot = weighted_evaluation(per_q, st)
         proctor = [self._audit_dict(e) for e in s.scalars(
             select(InterviewAuditEvent).where(
                 InterviewAuditEvent.interview_session_id == sess.id,
@@ -1166,6 +1171,10 @@ class LiveInterviewService:
             "missing_skills": suit["missing_skills"],
             "areas_for_improvement": suit["areas_for_improvement"],
             "performance_breakdown": breakdown,
+            "autopilot": autopilot,
+            "weighted_pct": autopilot["overall_pct"],
+            "performance_category": autopilot["performance_category"],
+            "ai_recommendation": autopilot["recommendation"],
             "thresholds": {"strong_hire_pct": st.live_strong_hire_pct, "proceed_pct": st.live_proceed_pct,
                            "hold_pct": st.live_hold_pct, "pass_pct": 70.0},
             "per_question": per_q,
@@ -1177,6 +1186,17 @@ class LiveInterviewService:
             "generated_at": _iso(_utcnow()),
         }
 
+    def _legacy_live_report_recipients(self, *, rnd_id: str, s: Session) -> list[str]:
+        rnd = s.get(InterviewRound, rnd_id)
+        rec_emails: list[str] = []
+        for e in list(rnd.interviewers or [] if rnd else []) + ([rnd.coordinator] if rnd and rnd.coordinator else []) + list(self.ctx.settings.scheduling_admins or []):
+            em = (e or "").strip().lower()
+            if em and "@" in em and em not in rec_emails:
+                rec_emails.append(em)
+        if not rec_emails:
+            rec_emails.append(_recruiter_email(self.ctx, rnd))
+        return rec_emails
+
     def generate_live_report(self, s: Session, sess: InterviewSession, *, actor: str = "system") -> InterviewReport | None:
         from app.agents.communication import enqueue_email
         from app.interview.live_report_pdf import build_live_interview_pdf_bytes
@@ -1185,7 +1205,8 @@ class LiveInterviewService:
         live_eval = self.build_live_evaluation(s, sess)
         rep = None
         try:  # reuse the existing Phase 3 report pipeline (summary, PDF, admin e-mail)
-            rep = InterviewService(self.ctx).generate_report(s, sess, actor=actor)
+            rep = InterviewService(self.ctx).generate_report(
+                s, sess, actor=actor, notify=False if self.ctx.settings.consolidated_evaluation_email else None)
         except Exception as exc:  # the live report must still be stored
             log.warning("Phase 3 report generation failed for %s: %s", sess.id, str(exc)[:200])
             rep = s.scalar(select(InterviewReport).where(InterviewReport.interview_session_id == sess.id))
@@ -1212,19 +1233,24 @@ class LiveInterviewService:
                                     storage_key=rel, content_sha256=hashlib.sha256(pdf).hexdigest()))
         s.flush()
 
-        # Automatically email the recruiter with the generated PDF attached (idempotent per recruiter)
+        # Review Update Part 2 / Section 5: AI Auto-Pilot routing (Manual Review above the threshold)
         app_obj = s.get(Application, sess.application_id)
-        rnd = s.get(InterviewRound, sess.interview_round_id)
-        rec_emails: list[str] = []
-        seen_e: set[str] = set()
-        for e in list(rnd.interviewers or [] if rnd else []) + ([rnd.coordinator] if rnd and rnd.coordinator else []) + list(self.ctx.settings.scheduling_admins or []):
-            em = (e or "").strip().lower()
-            if em and "@" in em and em not in seen_e:
-                seen_e.add(em)
-                rec_emails.append(em)
-        if not rec_emails:
-            rec_emails.append(_recruiter_email(self.ctx, rnd))
+        try:
+            from app.interview.autopilot import apply_routing
+            with s.begin_nested():
+                apply_routing(s, self.ctx, app_obj, live_eval.get("autopilot") or {}, session_id=sess.id, actor=actor)
+        except Exception as exc:  # routing must never block the report
+            log.warning("AI Auto-Pilot routing failed for %s: %s", sess.id, str(exc)[:200])
 
+        if self.ctx.settings.consolidated_evaluation_email:
+            # Section 4: ONE consolidated e-mail. Sent now only when Phase 4 is off; otherwise Phase 4 sends it
+            # (with fallbacks), so the recruiter never gets the separate live-evaluation e-mail.
+            from app.interview.consolidated_email import on_live_report
+            on_live_report(s, self.ctx, sess)
+            rec_emails: list[str] = []
+        else:
+            rec_emails = self._legacy_live_report_recipients(rnd_id=sess.interview_round_id, s=s)
+        # Automatically email the recruiter with the generated PDF attached (idempotent per recruiter)
         subj = f"Final Interview Evaluation Report – {live_eval['candidate_name']} – {live_eval['job_title'] or 'Role'}"
         dt_str = (live_eval["meeting"].get("ended_at") or live_eval.get("generated_at") or "")[:19].replace("T", " ") + " UTC"
         body = (

@@ -1,0 +1,31 @@
+version: consolidated-v1
+subject: Interview Evaluation - {candidate_name} - {job_title} - {overall_pct} - {ai_recommendation}{subject_ref}
+---
+Interview evaluation ready for your review. The evaluation PDF is attached.
+
+1. CANDIDATE INFORMATION
+  Name                 : {candidate_name}
+  Applied role         : {job_title}
+  Interview date       : {interview_date}
+  Reference            : {application_ref} / {session_ref}
+
+2. TECHNICAL EVALUATION  (Technical Skills overall: {technical_pct})
+{tech_lines}
+
+3. PREVIOUS WORK EXPERIENCE  ({experience_pct})
+  {experience_summary}
+
+4. OVERALL EVALUATION
+  Total score          : {total_score}
+  Average score        : {average_score}
+  Weighted score       : {overall_pct}  (communication {communication_pct}, low weight; education not scored)
+{phase4_line}  Performance category : {performance_category}
+
+5. AI RECOMMENDATION
+  {ai_recommendation} - {ai_reason}
+  (Advisory only. A recruiter makes the final hiring decision.)
+
+6. RECRUITER REVIEW
+  Status: {recruiter_review}
+  Review on the dashboard: {dashboard_url}
+{decision_block}{note_line}{token_line}

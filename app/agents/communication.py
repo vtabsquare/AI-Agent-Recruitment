@@ -243,6 +243,7 @@ def enqueue_email(
                     "sched_interview_reminder",
                     "sched_interview_reminder_live",
                     "live_evaluation_report",
+                    "consolidated_evaluation",
                 }
                 and category == "INTERVIEWER"
             )

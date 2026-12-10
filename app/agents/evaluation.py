@@ -527,6 +527,9 @@ def _package(ev: dict, rubric: dict) -> str:
                               "integrity_facts", "phase3")}
     pkg["rubric"] = {"rubric_id": rubric["rubric_id"], "rubric_version": rubric["version"],
                      "scale_max": rubric["scale_max"], "criteria": rubric["criteria"]}
+    # Review Update Part 2: holistic priority matrix (education is never an evaluation factor)
+    pkg["evaluation_priorities"] = {"technical_skills": "very high", "previous_work_and_project_experience": "high",
+                                    "problem_solving": "high", "communication": "low", "education": "not evaluated"}
     return json.dumps(pkg, ensure_ascii=False, default=str)
 
 
@@ -680,6 +683,18 @@ def _review_required(s: Session, ctx: AppContext, run: EvaluationRun, code: str,
     run.review_reason = f"{code}: {reason}"[:2000]
     set_eval_state(s, run, E.EVALUATION_REVIEW_REQUIRED, reason=code, event="EVALUATION_REVIEW_REQUIRED")
     app = s.get(Application, run.application_id)
+    if ctx.settings.consolidated_evaluation_email:
+        # Review Update Part 2: the recruiter still gets the ONE consolidated e-mail (from the live evaluation data),
+        # flagged with the reason - instead of a separate notice on top of it.
+        from app.interview.consolidated_email import send_fallback, sent_rows
+        had = bool(sent_rows(s, run.application_id, run.interview_session_id))
+        rows = send_fallback(s, ctx, run.interview_session_id, reason=code.lower(),
+                             note=f"The detailed rubric evaluation needs human review ({code}). The scores above "
+                                  "come from the live interview evaluation.")
+        if rows and not had:
+            if incident:
+                _incident(s, ctx, incident[0], incident[1], incident[2], run, reason)
+            return
     notify_admins(s, ctx, title=f"Evaluation needs human review - {run.application_id} ({code})",
                   body=(f"The Evaluation Agent could not produce a validated evaluation for interview "
                         f"{run.interview_session_id} (evaluation {run.id}).\n\nReason: {reason[:1200]}\n\n"
@@ -767,6 +782,11 @@ def send_evaluation_to_admin(s: Session, ctx: AppContext, run: EvaluationRun) ->
         reviewers = [r for r in reviewers if r in job_reviewers]
     if not reviewers:
         run.review_reason = "NO_AUTHORIZED_ADMIN: no authorized admin recipient configured"
+        if st.consolidated_evaluation_email:  # still tell the round's recruiters - once
+            from app.interview.consolidated_email import send_fallback
+            send_fallback(s, ctx, run.interview_session_id, reason="no_authorized_admin",
+                          note="No authorized evaluation admin is configured, so decision links are not included. "
+                               "Decide on the dashboard.")
         return None
     adr = s.scalar(select(AdminDecisionRequest).where(AdminDecisionRequest.evaluation_run_id == run.id))
     if adr is None:
@@ -776,6 +796,8 @@ def send_evaluation_to_admin(s: Session, ctx: AppContext, run: EvaluationRun) ->
                                    expires_at=utcnow() + timedelta(hours=st.evaluation_decision_expiry_hours))
         s.add(adr)
         s.flush()
+    if st.consolidated_evaluation_email:
+        return _send_consolidated_phase4(s, ctx, run, rep, adr)
     out = run.output or {}
     ev_sum = run.evidence_summary or {}
     warnings = (out.get("missing_evidence") or [])[:5] + (out.get("transcript_warnings") or [])[:3]
@@ -817,6 +839,23 @@ def send_evaluation_to_admin(s: Session, ctx: AppContext, run: EvaluationRun) ->
                                     "filename": f"evaluation_{run.application_id}_v{rep.report_version}.pdf",
                                     "mime": "application/pdf"}])
     set_eval_state(s, run, E.ADMIN_EMAIL_PENDING, reason=f"admin email queued to {len(reviewers)} reviewer(s)")
+    return adr
+
+
+def _send_consolidated_phase4(s: Session, ctx: AppContext, run: EvaluationRun, rep: EvaluationReport,
+                              adr: AdminDecisionRequest) -> AdminDecisionRequest:
+    """Review Update Part 2: Phase 4 result goes out inside the single consolidated evaluation e-mail."""
+    from app.interview.consolidated_email import send_consolidated, sent_rows
+    sess = s.get(InterviewSession, run.interview_session_id)
+    prior = sent_rows(s, run.application_id, run.interview_session_id)
+    send_consolidated(s, ctx, sess, trigger="phase4", run=run, report=rep, adr=adr)
+    set_eval_state(s, run, E.ADMIN_EMAIL_PENDING, reason="consolidated evaluation e-mail queued")
+    if prior:
+        # The consolidated e-mail already went out (fallback) - never a second one. The rubric result and the
+        # decision request are on the dashboard.
+        set_eval_state(s, run, E.ADMIN_EMAIL_SENT, reason=f"consolidated e-mail already sent ({prior[0].id})",
+                       event="EVALUATION_EMAIL_SENT")
+        set_eval_state(s, run, E.ADMIN_REVIEW_PENDING, reason="awaiting authorized admin decision (dashboard)")
     return adr
 
 
@@ -965,6 +1004,9 @@ def evaluation_maintenance(ctx: AppContext) -> None:
     now = utcnow()
     with ctx.db.session() as s:
         sweep_completed_interviews(s, ctx)
+        if st.consolidated_evaluation_email:
+            from app.interview.consolidated_email import sweep_delayed
+            sweep_delayed(s, ctx)
         for adr in s.scalars(select(AdminDecisionRequest).where(AdminDecisionRequest.status == "PENDING")).all():
             app = s.get(Application, adr.application_id)
             if now > adr.expires_at:

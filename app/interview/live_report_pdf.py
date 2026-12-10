@@ -134,6 +134,20 @@ def build_live_interview_pdf_bytes(ev: dict) -> bytes:
          + ("  -  FLAGGED FOR REVIEW" if p.get("flagged") else ""),
          bold=True, color=(220, 38, 38) if p.get("flagged") else (15, 23, 42), indent=8)
 
+    ap = ev.get("autopilot") or {}
+    if ap:
+        heading("4A. AI Auto-Pilot Weighted Evaluation")
+        for c in ap.get("categories") or []:
+            val = f"{c['pct']}%" if c.get("pct") is not None else ("not scored" if c["key"] == "education"
+                                                                  else "no evidence")
+            line(f"{c['label']} (weight {c['weight']:g}, {c['priority']}): {val}", indent=8, size=9)
+        line(f"Overall weighted score: {ap.get('overall_pct')}%  |  Performance: {ap.get('performance_category')}  |"
+             f"  AI Recommendation: {ap.get('recommendation')}", bold=True, indent=8, size=9.5)
+        line(f"Recruiter review: {'Moved to Manual Review (score at or above ' if ap.get('route') == 'MANUAL_REVIEW' else 'Below the Manual Review threshold (' if ap.get('route') != 'INSUFFICIENT_EVIDENCE' else 'Manual Review - insufficient evidence ('}"
+             f"{ap.get('threshold_pct', 0):g}%)", indent=8, size=9)
+        for r_ in ap.get("rationale") or []:
+            line(f"- {r_}", indent=8, size=8.5, gap=11, width=105)
+
     heading("5. AI Final Recommendation")
     line(f"Final Score: {ev.get('overall_pct', 0)}%   |   Average: {ev.get('average_score', 0)}/10   |   Recommendation: {rec}",
          bold=True, size=11, color=col, gap=15)

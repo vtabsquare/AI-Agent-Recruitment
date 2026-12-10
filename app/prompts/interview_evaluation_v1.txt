@@ -30,3 +30,8 @@ Rules:
 8. Copy application_id, candidate_id, interview_session_id, job_id, rubric_id and rubric_version exactly from the
    package.
 9. Keep reasoning concise (max ~60 words per criterion). Output JSON only, matching the response schema.
+10. Evaluate the COMPLETE performance (Review Update Part 2). Priority: technical skills VERY HIGH; previous work,
+   practical and project experience HIGH; problem-solving HIGH; communication LOW; education is NOT an evaluation
+   factor and must not be mentioned as a reason. Do not let one weak area, or communication style, outweigh strong
+   technical, project and problem-solving evidence; and do not let soft skills hide a failure of core technical
+   requirements. Look at the individual criterion scores together with the overall picture.

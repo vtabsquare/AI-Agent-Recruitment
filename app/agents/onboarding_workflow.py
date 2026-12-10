@@ -758,7 +758,9 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
 
     nine_steps = [
         {"n": 1, "label": "Interview Completed"},
-        {"n": 2, "label": "Recruiter Approval Pending"},
+        {"n": 2, "label": "Manual Review" if cur == "Manual Review" or wf.get("ai_routed_session")
+                          and (wf.get("ai_evaluation") or {}).get("manual_review_required")
+         else "Recruiter Approval Pending"},
         {"n": 3, "label": "Rejected" if wf.get("rejected_at") else "Selected"},
         {"n": 4, "label": "Documents Pending"},
         {"n": 5, "label": "Documents Submitted"},

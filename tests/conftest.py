@@ -50,6 +50,9 @@ class Harness:
             # Existing suites exercise the manual "hold -> recruiter Confirm Interview" path; the Review Update
             # auto-confirm default is covered by tests/test_review_part1_*.py.
             scheduling_auto_confirm=False,
+            # Existing suites assert the three legacy evaluation e-mails; the consolidated single e-mail (default)
+            # is covered by tests/test_review_part2.py.
+            consolidated_evaluation_email=False,
             interview_question_source="common_bank",
             live_timer_requires_both_participants=False,
             email_thread_unify_subject=False,

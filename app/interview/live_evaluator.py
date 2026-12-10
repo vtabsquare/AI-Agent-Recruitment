@@ -240,7 +240,10 @@ def suitability_recommendation(
             prompt = (
                 f"Role: {role_title}. Score: {total_score}/{max_score} ({overall_pct}%). "
                 f"Asked: {questions_asked}, Answered: {questions_answered}, Unanswered: {questions_unanswered}. "
-                f"Recommendation: {rec}. Return concise JSON evaluating strengths, weaknesses, missing_skills, "
+                f"Recommendation: {rec}. Judge the complete performance: technical skills matter most, then "
+                f"project / work experience and problem-solving; communication is a minor factor and education is "
+                f"not a factor. Do not let one weak area outweigh strong technical evidence. "
+                f"Return concise JSON evaluating strengths, weaknesses, missing_skills, "
                 f"areas_for_improvement, and ai_reason based strictly on these interview responses: {json.dumps(compact)}"
             )
             out = llm.generate_structured("live_answer_evaluation_v1", prompt, _SuitOut)

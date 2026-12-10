@@ -282,7 +282,9 @@ def _application_detail(ctx: AppContext, app_id: str) -> dict[str, Any] | None:
                 "overall_summary": out.get("overall_summary") or "",
             }
         onboarding = onboarding_view(s, ctx, a, interview_completed=interview_completed)
+        ai_eval = _ai_evaluation_view(ctx, a, phase3)
         return {
+            "ai_eval": ai_eval,
             "scheduling": scheduling,
             "phase3": phase3,
             "onboarding": onboarding,
@@ -300,6 +302,29 @@ def _application_detail(ctx: AppContext, app_id: str) -> dict[str, Any] | None:
             "approvals": approvals,
             "active_approval": active_approval,
         }
+
+
+def _ai_evaluation_view(ctx: AppContext, a: Application, phase3: dict | None) -> dict[str, Any] | None:
+    """Review Update Part 2: AI Auto-Pilot result of the latest completed interview + the recruiter's review."""
+    from app.agents.onboarding_workflow import get_workflow_state
+    from app.interview.autopilot import FINAL_DECISIONS, PERFORMANCE_CATEGORIES, RECOMMENDATIONS
+    from app.interview.consolidated_email import review_status
+    for ps in (phase3 or {}).get("sessions") or []:
+        ap = (ps.get("live_report") or {}).get("autopilot")
+        if not ap:
+            continue
+        wf = get_workflow_state(a)
+        me = wf.get("manual_evaluation") or {}
+        return {
+            "session_id": ps["id"], "ap": ap, "status": wf.get("status") or "",
+            "review_status": review_status(ap, wf), "manual": me,
+            "decided": bool(wf.get("selected_at") or wf.get("rejected_at")
+                            or me.get("final_decision_code") in ("APPROVE", "REJECT")),
+            "categories": PERFORMANCE_CATEGORIES, "recommendations": RECOMMENDATIONS,
+            "decisions": FINAL_DECISIONS,
+            "pdf_url": f"/dashboard/{a.id}/interview/{ps['id']}/live-report.pdf",
+        }
+    return None
 
 
 def _phase3_view(s, app_id: str) -> dict[str, Any] | None:
@@ -520,7 +545,9 @@ def _dashboard_stats(rows: list[dict[str, Any]]) -> dict[str, int]:
         "perfect": sum(1 for r in rows if r["screening_status"] == "Accepted – Perfect Match"),
         "partial": sum(1 for r in rows if r["screening_status"] == "Accepted – Partial Match"),
         "rejected": sum(1 for r in rows if r["screening_status"] == "Rejected – No Match"),
-        "manual_review": sum(1 for r in rows if r["screening_status"] == "Manual Review Required"),
+        # screening manual review + candidates the AI Auto-Pilot moved to Manual Review after the interview
+        "manual_review": sum(1 for r in rows if r["screening_status"] == "Manual Review Required"
+                             or r.get("approval_status") == "Manual Review"),
     }
 
 
@@ -3346,6 +3373,36 @@ def create_app(
         for oid in res.get("outbox_ids") or []:
             _dispatch_best_effort(ctx, oid)
         return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+
+    @app.post("/dashboard/{app_id}/manual-evaluation")
+    def dashboard_manual_evaluation(
+        app_id: str,
+        session_id: str = Form(...),
+        reviewed_by: str = Form(""),
+        performance_category: str = Form(""),
+        feedback: str = Form(""),
+        recommendation_override: str = Form(""),
+        final_decision: str = Form(""),
+    ):
+        """Review Update Part 2 / 6C: optional manual evaluation and final decision next to the AI result."""
+        from urllib.parse import quote_plus
+        from app.agents.onboarding_workflow import _dispatch_best_effort
+        from app.interview.autopilot import ManualEvaluationError, record_manual_evaluation
+        try:
+            with ctx.db.session() as s:
+                res = record_manual_evaluation(s, ctx, app_id, session_id, reviewer=reviewed_by,
+                                               performance=performance_category, feedback=feedback,
+                                               override=recommendation_override, decision=final_decision)
+        except ManualEvaluationError as e:
+            if e.status_code in (403, 404):
+                raise HTTPException(status_code=e.status_code, detail=str(e))
+            return RedirectResponse(url=f"/dashboard/{app_id}?err={quote_plus(str(e))}", status_code=303)
+        except ValueError as e:  # select/reject guard rails
+            return RedirectResponse(url=f"/dashboard/{app_id}?err={quote_plus(str(e))}", status_code=303)
+        for oid in res.get("outbox_ids") or []:
+            _dispatch_best_effort(ctx, oid)
+        return RedirectResponse(url=f"/dashboard/{app_id}?msg={quote_plus('Manual evaluation saved.')}",
+                                status_code=303)
 
     @app.post("/dashboard/{app_id}/reject")
     def dashboard_reject_candidate(app_id: str, note: str = Form(default="")):

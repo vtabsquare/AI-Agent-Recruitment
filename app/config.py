@@ -38,6 +38,35 @@ def _floats(value: str | None, default: list[float]) -> list[float]:
     return sorted(float(v) for v in value.split(",") if v.strip())
 
 
+def _pct(value: str | None, default: float, name: str) -> float:
+    """Percentage setting (0-100). A missing/invalid/out-of-range value logs a warning and falls back to default."""
+    if value is None or not value.strip():
+        return default
+    try:
+        v = float(value.strip().rstrip("%"))
+    except ValueError:
+        v = -1.0
+    if not 0.0 <= v <= 100.0:
+        import logging
+        logging.getLogger("config").warning("%s=%r is not a percentage between 0 and 100 - using %s", name, value, default)
+        return default
+    return v
+
+
+def _weight(value: str | None, default: float, name: str) -> float:
+    if value is None or not value.strip():
+        return default
+    try:
+        v = float(value.strip())
+    except ValueError:
+        v = -1.0
+    if v < 0:
+        import logging
+        logging.getLogger("config").warning("%s=%r must be a non-negative number - using %s", name, value, default)
+        return default
+    return v
+
+
 def _path(value: str | None, default: str) -> Path:
     p = Path(value or default)
     return p if p.is_absolute() else PROJECT_ROOT / p
@@ -218,6 +247,18 @@ class Settings(BaseModel):
     evaluation_decision_expiry_hours: int = 168
     evaluation_admin_reminder_hours: float = 48.0
     gemini_evaluation_model: str = ""  # defaults to GEMINI_MODEL
+    # --- Review Update Part 2: AI Auto-Pilot evaluation & consolidated evaluation e-mail ---
+    ai_autopilot_enabled: bool = True
+    ai_manual_review_threshold_pct: float = 65.0     # weighted score >= this -> Manual Review (60-70 recommended)
+    # Category weights (relative; normalised over the categories that have evidence). Education is never scored.
+    ai_weight_technical: float = 40.0                 # Very High priority
+    ai_weight_experience: float = 25.0                # High: previous work & project experience
+    ai_weight_problem_solving: float = 25.0           # High
+    ai_weight_communication: float = 10.0             # Low
+    ai_communication_max_impact_pct: float = 5.0      # communication can move the overall score by at most this much
+    ai_core_technical_min_pct: float = 50.0           # below this technical score a candidate is never "Recommended"
+    consolidated_evaluation_email: bool = True        # ONE evaluation e-mail per interview instead of three
+    consolidated_eval_fallback_minutes: int = 30      # send from live data if Phase 4 has not delivered by then
     # --- Phase 4: Follow-up Agent (onboarding) ---
     onboarding_enabled: bool = True
     onboarding_reminder_hours: float = 48.0           # the ONE reminder is sent after this many hours of silence
@@ -423,6 +464,18 @@ class Settings(BaseModel):
             evaluation_decision_expiry_hours=int(e("EVALUATION_DECISION_EXPIRY_HOURS") or 168),
             evaluation_admin_reminder_hours=float(e("EVALUATION_ADMIN_REMINDER_HOURS") or 48),
             gemini_evaluation_model=(e("GEMINI_EVALUATION_MODEL") or "").strip(),
+            ai_autopilot_enabled=_bool(e("AI_AUTOPILOT_ENABLED"), True),
+            ai_manual_review_threshold_pct=_pct(e("AI_MANUAL_REVIEW_THRESHOLD_PCT"), 65.0,
+                                                "AI_MANUAL_REVIEW_THRESHOLD_PCT"),
+            ai_weight_technical=_weight(e("AI_WEIGHT_TECHNICAL"), 40.0, "AI_WEIGHT_TECHNICAL"),
+            ai_weight_experience=_weight(e("AI_WEIGHT_EXPERIENCE"), 25.0, "AI_WEIGHT_EXPERIENCE"),
+            ai_weight_problem_solving=_weight(e("AI_WEIGHT_PROBLEM_SOLVING"), 25.0, "AI_WEIGHT_PROBLEM_SOLVING"),
+            ai_weight_communication=_weight(e("AI_WEIGHT_COMMUNICATION"), 10.0, "AI_WEIGHT_COMMUNICATION"),
+            ai_communication_max_impact_pct=_pct(e("AI_COMMUNICATION_MAX_IMPACT_PCT"), 5.0,
+                                                 "AI_COMMUNICATION_MAX_IMPACT_PCT"),
+            ai_core_technical_min_pct=_pct(e("AI_CORE_TECHNICAL_MIN_PCT"), 50.0, "AI_CORE_TECHNICAL_MIN_PCT"),
+            consolidated_evaluation_email=_bool(e("CONSOLIDATED_EVALUATION_EMAIL"), True),
+            consolidated_eval_fallback_minutes=int(e("CONSOLIDATED_EVAL_FALLBACK_MINUTES") or 30),
             onboarding_enabled=_bool(e("ONBOARDING_ENABLED"), True),
             onboarding_reminder_hours=float(e("ONBOARDING_REMINDER_HOURS") or 48),
             onboarding_final_wait_hours=float(e("ONBOARDING_FINAL_WAIT_HOURS") or 48),
@@ -500,6 +553,21 @@ class Settings(BaseModel):
             bad = [a for a in self.evaluation_admins if a not in self.approver_allowlist]
             if bad:
                 errors.append(f"EVALUATION_ADMIN_ALLOWLIST contains addresses not in APPROVER_ALLOWLIST: {bad}")
+        # ---- Review Update Part 2: AI Auto-Pilot
+        if not 0.0 <= float(self.ai_manual_review_threshold_pct) <= 100.0:
+            errors.append("AI_MANUAL_REVIEW_THRESHOLD_PCT must be a percentage between 0 and 100 "
+                          "(60-70 is the recommended range).")
+        ws = (self.ai_weight_technical, self.ai_weight_experience, self.ai_weight_problem_solving,
+              self.ai_weight_communication)
+        if any(w < 0 for w in ws) or sum(ws) <= 0:
+            errors.append("AI_WEIGHT_* values must be non-negative and at least one must be positive.")
+        elif self.ai_weight_communication > min(self.ai_weight_technical, self.ai_weight_experience,
+                                                self.ai_weight_problem_solving):
+            errors.append("AI_WEIGHT_COMMUNICATION must not exceed the technical, experience or problem-solving "
+                          "weights (communication is a low-weight category).")
+        if not 0.0 <= float(self.ai_communication_max_impact_pct) <= 100.0 \
+                or not 0.0 <= float(self.ai_core_technical_min_pct) <= 100.0:
+            errors.append("AI_COMMUNICATION_MAX_IMPACT_PCT and AI_CORE_TECHNICAL_MIN_PCT must be between 0 and 100.")
         if self.onboarding_reminder_hours <= 0 or self.onboarding_final_wait_hours <= 0:
             errors.append("ONBOARDING_REMINDER_HOURS and ONBOARDING_FINAL_WAIT_HOURS must be positive.")
         if self.recovery_alert_min_severity not in {"SEV-1", "SEV-2", "SEV-3", "SEV-4"}:
