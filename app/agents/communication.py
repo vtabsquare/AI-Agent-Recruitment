@@ -206,6 +206,30 @@ def thread_info(s: Session, application_id: str | None, fallback_email: EmailMes
     return em.thread_id, em.rfc822_message_id, refs[-1900:]
 
 
+_MEETING_TEMPLATES = frozenset({
+    "sched_candidate_offer",
+    "sched_candidate_confirmed",
+    "sched_candidate_confirmed_live",
+    "sched_candidate_reminder",
+    "sched_interview_reminder",
+    "sched_interview_reminder_live",
+    "sched_interviewer_confirmation",
+    "sched_interviewer_confirmation_live",
+    "sched_admin_availability",
+    "sched_admin_candidate_selected",
+})
+
+
+def is_application_onboarded(app: Application | None) -> bool:
+    if app is None:
+        return False
+    snap = app.profile_snapshot if isinstance(app.profile_snapshot, dict) else {}
+    wf = snap.get("onboarding_workflow") if isinstance(snap.get("onboarding_workflow"), dict) else {}
+    if wf.get("onboarded_at"):
+        return True
+    return str(wf.get("status") or "") in {"Onboarded", "Joining Instructions Sent", "Joining Confirmed", "Joined"}
+
+
 def enqueue_email(
     s: Session,
     ctx: AppContext,
@@ -266,6 +290,9 @@ def enqueue_email(
         or (category == "APPROVAL" and to_addr in st.approver_allowlist)
         or (category == "OPERATOR_ALERT" and to_addr in (st.recovery_recipients or [st.operator_alert_email]))
     )
+    if application is not None and template_key in _MEETING_TEMPLATES and is_application_onboarded(application):
+        log.info("Skipping meeting/scheduling email '%s' for already onboarded application %s", template_key, application.id)
+        return None
     if to_addr == st.mailbox and not (allow_self_scheduling_mail or allow_self_admin_mail):
         log.warning("Refusing to email the recruitment mailbox itself (%s)", template_key)
         return None

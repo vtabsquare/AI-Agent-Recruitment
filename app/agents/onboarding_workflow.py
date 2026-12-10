@@ -618,6 +618,16 @@ def approve_and_send_onboarding(
     )
 
     _append_history(wf, "Onboarded", actor, f"Onboarded for {details['role_designation']} (Joining: {details['joining_date']})", row.id if row else None)
+    try:
+        from sqlalchemy import update as _sa_update
+        from app.db.models import SchedulingReminder
+        s.execute(
+            _sa_update(SchedulingReminder)
+            .where(SchedulingReminder.application_id == app.id, SchedulingReminder.status == "PENDING")
+            .values(status="SKIPPED")
+        )
+    except Exception:
+        pass
     wf.update({
         "status": "Onboarded",
         "onboarding_details": details,

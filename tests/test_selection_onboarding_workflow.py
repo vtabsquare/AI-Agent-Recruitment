@@ -226,3 +226,20 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     assert c.post(f"/dashboard/{app.id}/onboarding/retry-email/OUT-DEAD-TEST-1", follow_redirects=False).status_code == 303
     with h.ctx.db.session() as s:
         assert s.get(EmailOutbox, "OUT-DEAD-TEST-1").status == "SENT"
+
+    # 9. Once onboarded, no meeting link, interview reminder, or scheduling email is ever sent
+    from app.agents.communication import enqueue_email
+    from app.scheduling.agent import start_scheduling
+    with h.ctx.db.session() as s:
+        db_app = s.get(Application, app.id)
+        assert start_scheduling(h.ctx, s, db_app, reason="post-onboarding-test") is None
+        for tpl in ("sched_candidate_offer", "sched_candidate_confirmed_live", "sched_interview_reminder_live"):
+            assert enqueue_email(
+                s, h.ctx, template_key=tpl, to_addr=db_app.reply_to_addr,
+                variables={"candidate_name": "Test", "job_title": "Data Analyst", "round_name": "R1",
+                           "when": "Tomorrow", "timezone": "IST", "meet_url": "https://meet.example/1",
+                           "interview_ref": "IVW-1", "who": "candidate", "when_short": "Tomorrow",
+                           "display_tz": "IST", "options": "1", "expires_at": "Tomorrow", "offer_ref": "OFR-1"},
+                idempotency_key=f"post-onb:{tpl}:{app.id}", category="CANDIDATE_SCHEDULING",
+                application=db_app,
+            ) is None

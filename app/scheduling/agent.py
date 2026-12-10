@@ -58,6 +58,10 @@ def start_scheduling(ctx: AppContext, s: Session, app: Application, *, round_key
                      reason: str = "", kind: str = "INITIAL") -> SchedulingRequest | None:
     """Entry conditions (spec 8): shortlisted, job active, interviewer assigned, round configured,
     candidate contact verified, no active request for the round."""
+    from app.agents.communication import is_application_onboarded
+    if is_application_onboarded(app):
+        log.info("Scheduling not started: application %s is already onboarded", app.id)
+        return None
     allowed_app = {AppState.SHORTLISTED_AWAITING_SCHEDULING, AppState.SCHEDULING_ON_HOLD, AppState.INTERVIEW_SCHEDULED,
                    AppState.SCHEDULING_IN_PROGRESS}
     if AppState(app.state) not in allowed_app:
@@ -1386,8 +1390,9 @@ def _due_reminders(ctx, s) -> None:
                                   "options": offer_lines(s, [o["slot_id"] for o in off.options], tz, round_tz(rnd)),
                                   "expires_at": f"{exp:%a %d %b %Y %H:%M} {exp.tzname()}", "offer_ref": off.id})
             elif rem.recipient_type == "INTERVIEW":
+                from app.agents.communication import is_application_onboarded
                 iv = s.get(Interview, rem.target_id)
-                if not iv or iv.status != "SCHEDULED" or iv.start_utc <= utcnow():
+                if not iv or iv.status != "SCHEDULED" or iv.start_utc <= utcnow() or is_application_onboarded(app):
                     rem.status = "SKIPPED"
                     continue
                 rnd = s.get(InterviewRound, iv.interview_round_id)
