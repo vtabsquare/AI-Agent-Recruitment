@@ -48,12 +48,6 @@
     <p style="margin:14px 0 4px;">
       <a href="{{ dashboard_url }}" style="display:inline-block;background:#0f172a;color:#fff;text-decoration:none;padding:9px 16px;border-radius:7px;font-weight:600;font-size:13px;">Review on Dashboard</a>
     </p>
-    {% if decision_links %}
-      <div style="margin-top:8px;font-size:12px;">
-        {% for label, url in decision_links %}<a href="{{ url }}" style="display:inline-block;margin:3px 6px 3px 0;padding:6px 11px;border:1px solid #cbd5e1;border-radius:6px;color:#1d4ed8;text-decoration:none;">{{ label }}</a>{% endfor %}
-      </div>
-      <div style="font-size:11px;color:#94a3b8;margin-top:4px;">Decision links are personal, single use and expire {{ expires_at }} UTC.</div>
-    {% endif %}
   </td></tr>
   {% if email_token %}<tr><td style="padding:8px 22px 14px;font-size:10px;color:#94a3b8;word-break:break-all;">EVAL-DECISION-TOKEN: {{ email_token }}</td></tr>{% endif %}
 </table>

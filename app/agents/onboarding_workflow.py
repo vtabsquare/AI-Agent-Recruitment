@@ -766,12 +766,11 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
         {"n": 5, "label": "Documents Submitted"},
         {"n": 6, "label": "Document Verification"},
         {"n": 7, "label": "Onboarded"},
-        {"n": 8, "label": "Joined"},
     ]
     for st_item in nine_steps:
         if wf.get("rejected_at") and st_item["n"] > 3:
             st_item["state"] = "locked"
-        elif st_item["n"] < step_num:
+        elif st_item["n"] < step_num or (step_num >= 7 and st_item["n"] == 7):
             st_item["state"] = "done"
         elif st_item["n"] == step_num:
             st_item["state"] = "rejected" if (wf.get("rejected_at") and st_item["n"] == 3) else "active"

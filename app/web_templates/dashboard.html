@@ -747,15 +747,6 @@
                   Location: {{ detail.onboarding.onboarding_details.work_location }} &middot;
                   Manager: {{ detail.onboarding.onboarding_details.reporting_manager }}
                 </div>
-                <form method="post" action="/dashboard/{{ detail.app.id }}/onboarding/status" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px;">
-                  <select name="status" style="padding:7px 10px; border:1px solid var(--border); border-radius:6px;">
-                    {% for st in detail.onboarding.joining_statuses %}
-                      <option value="{{ st }}" {% if st == detail.onboarding.status %}selected{% endif %}>{{ st }}</option>
-                    {% endfor %}
-                  </select>
-                  <input name="note" placeholder="Joining update note (optional)" style="flex:1; min-width:200px; padding:7px 10px; border:1px solid var(--border); border-radius:6px;" />
-                  <button type="submit" class="btn btn-primary">Update Joining Status &amp; Notify Candidate</button>
-                </form>
               {% endif %}
             {% endif %}
 
