@@ -39,7 +39,7 @@ def _start_app(h, email: str = "cand1@example.org", name: str = "Priya Raman"):
 def test_admin_html_email_and_interactive_options_1_2_3_to_candidate_confirmation(h):
     app = _start_app(h)
     admin_mail = h.outbox("sched_admin_availability", to="vitabsquare@gmail.com")[0]
-    assert "Open Interview Scheduling" in admin_mail.body_html
+    assert "/scheduling/admin?token=" in admin_mail.body_text
     m = re.search(r"http://127\.0\.0\.1:8000(/scheduling/admin\?token=[^\"&\s]+)", admin_mail.body_html)
     assert m is not None
     admin_path = m.group(1)
@@ -77,10 +77,10 @@ def test_admin_html_email_and_interactive_options_1_2_3_to_candidate_confirmatio
     # Duplicate submission blocked
     assert client.post("/scheduling/admin", data={"token": token, "opt1_checked": "1", "opt1_date": d1, "opt1_time": "10:00"}).status_code == 409
 
-    # Candidate HTML email sent with Open Interview Scheduling link
+    # Candidate email carries the interview scheduling link
     h.run()
     cand_mail = h.outbox("sched_candidate_offer", to="cand1@example.org")[0]
-    assert "Open Interview Scheduling" in cand_mail.body_html
+    assert "/scheduling/candidate?token=" in cand_mail.body_text
     m2 = re.search(r"http://127\.0\.0\.1:8000(/scheduling/candidate\?token=[^\"&\s]+)", cand_mail.body_html)
     assert m2 is not None
     cand_path = m2.group(1)
@@ -224,7 +224,7 @@ def test_24h_expiry_expired_page_and_dashboard_resend_flow(h):
     cand_mail = h.outbox("sched_candidate_offer", to="cand4@example.org")[0]
     assert "Option 1:" in cand_mail.body_html and "Option 2:" in cand_mail.body_html
     assert "Option 3:" not in cand_mail.body_html
-    assert "within <strong>24 hours</strong>" in cand_mail.body_html
+    assert "within 24 hours" in cand_mail.body_text
     cand_tok = re.search(r"/scheduling/candidate\?token=([^\"&\s]+)", cand_mail.body_html).group(1)
 
     # Verify exact 24h expiry from issued timestamp

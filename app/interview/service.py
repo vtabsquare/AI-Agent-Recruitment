@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -53,6 +52,7 @@ from app.interview.question_bank import (
 )
 from app.interview.sandbox import SandboxExecutionService, detect_installed_runtimes
 from app.interview.tokens import sign_interview_token, token_sha256
+from app.services.plain_email import plain_text_to_html
 
 
 def _utcnow() -> datetime:
@@ -369,18 +369,22 @@ class InterviewService:
 
         if send_invitation:
             workspace_url = f"{self.ctx.settings.app_base_url}/interview/candidate?token={cand_tok}"
+            company = self.ctx.settings.company_name
             body_text = (
                 f"Dear {cand.full_name or 'Candidate'},\n\n"
-                f"Your {job.title} AI-led interview workspace is ready.\n"
-                f"Open your secure interview workspace: {workspace_url}\n\n"
-                f"Session ID: {sid}\n"
+                f"You are receiving this email because your interview for the {job.title} position at {company} "
+                f"is ready to begin.\n\n"
+                f"Please open your secure interview workspace using the link below. It will guide you through the "
+                f"privacy consent, a quick device check, the video meeting and any coding assessment for this role.\n\n"
+                f"Interview workspace: {workspace_url}\n\n"
+                f"Candidate      : {cand.full_name or 'Candidate'}\n"
+                f"Applied Role   : {job.title}\n"
+                f"Application ID : {app.id}\n"
+                f"Session ID     : {sid}\n\n"
+                f"If you have any questions, reply to this email.\n\n"
+                f"Kind regards,\n{company} Recruitment Team\n"
             )
-            body_html = self._invitation_html(
-                candidate_name=cand.full_name or "Candidate",
-                job_title=job.title,
-                session_id=sid,
-                workspace_url=workspace_url,
-            )
+            body_html = plain_text_to_html(body_text)
             s.add(
                 EmailOutbox(
                     id=_new_id("OUT"),
@@ -400,27 +404,6 @@ class InterviewService:
             self._transition(s, sess, IS.INVITATION_SENT, actor=actor, reason="invitation queued")
 
         return sess, cand_tok, prc_tok
-
-    def _invitation_html(self, *, candidate_name: str, job_title: str, session_id: str, workspace_url: str) -> str:
-        return f"""<!DOCTYPE html>
-<html lang="en"><body style="margin:0;padding:24px;font-family:Arial,sans-serif;background:#f4f7fb;color:#0f172a;">
-  <div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
-    <div style="background:#0f172a;color:#fff;padding:20px 24px;">
-      <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#93c5fd;font-weight:700;">{html.escape(self.ctx.settings.company_name)}</div>
-      <h2 style="margin:6px 0 0;font-size:20px;">AI Interview Workspace – {html.escape(job_title)}</h2>
-    </div>
-    <div style="padding:24px;font-size:14px;line-height:1.6;">
-      <p>Dear {html.escape(candidate_name)},</p>
-      <p>Your interview workspace is ready. Please open the secure link below to complete your privacy consent, device check, VTab Meet session, and any configured coding assessment.</p>
-      <p style="margin:22px 0;">
-        <a href="{html.escape(workspace_url)}" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600;">
-          Open Interview Workspace
-        </a>
-      </p>
-      <p style="color:#64748b;font-size:12px;">Session Reference: {html.escape(session_id)}</p>
-    </div>
-  </div>
-</body></html>"""
 
     def _require_not_killed(self) -> None:
         if self.ctx.settings.interview_kill_switch or not self.ctx.settings.interview_enabled:
@@ -1273,45 +1256,27 @@ class InterviewService:
         cand_name = evaluation.get("candidate_name") or "Candidate"
         job_title = evaluation.get("job_title") or "Role"
         overall = evaluation.get("overall_score_out_of_10", 0.0)
-        cat_rows = "".join(
-            f"<tr><td style='padding:6px 10px;border-bottom:1px solid #e2e8f0;'>{html.escape(str(c['name']))}</td>"
-            f"<td style='padding:6px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#1d4ed8;'>{c['score']} / {c['max']}</td></tr>"
-            for c in evaluation.get("categories", [])
-        )
+        cat_lines = "\n".join(
+            f"  - {c['name']}: {c['score']} / {c['max']}" for c in evaluation.get("categories", [])
+        ) or "  - No category scores recorded"
+        app_ref = sess.application_id or ""
         body_text = (
-            f"AI Interview Performance Report Ready\n\n"
-            f"Candidate: {cand_name}\n"
-            f"Role: {job_title}\n"
-            f"Session: {sess.id} ({sess.status})\n"
-            f"Overall Score: {overall} / 10\n\n"
+            f"Dear Recruiter,\n\n"
+            f"You are receiving this email because the AI evaluation for {cand_name}'s interview is complete "
+            f"and the performance report is ready for your review.\n\n"
+            f"Candidate      : {cand_name}\n"
+            f"Applied Role   : {job_title}\n"
+            f"Application ID : {app_ref}\n"
+            f"Session        : {sess.id} ({sess.status})\n"
+            f"Overall Score  : {overall} / 10\n\n"
+            f"Category scores:\n{cat_lines}\n\n"
+            f"Action required: please review the report and record your decision in the dashboard.\n\n"
             f"Download PDF Report: {pdf_url}\n"
-            f"View in Dashboard: {dash_url}\n"
+            f"Open in dashboard  : {dash_url}\n\n"
+            f"AI evaluations are evidence-based summaries for authorized human review only.\n\n"
+            f"Regards,\n{self.ctx.settings.company_name} Recruitment System\n"
         )
-        body_html = f"""<!DOCTYPE html>
-<html lang="en"><body style="margin:0;padding:24px;font-family:Arial,sans-serif;background:#f4f7fb;color:#0f172a;">
-  <div style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
-    <div style="background:#0f172a;color:#fff;padding:22px 26px;border-bottom:4px solid #2563eb;">
-      <div style="font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#93c5fd;font-weight:700;">{html.escape(self.ctx.settings.company_name)}</div>
-      <h2 style="margin:6px 0 0;font-size:20px;">AI Interview Performance Report – {html.escape(cand_name)}</h2>
-    </div>
-    <div style="padding:24px 26px;font-size:14px;line-height:1.6;">
-      <div style="background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #2563eb;border-radius:8px;padding:14px 16px;margin-bottom:18px;">
-        <div><strong>Candidate:</strong> {html.escape(cand_name)} &middot; <strong>Role:</strong> {html.escape(job_title)}</div>
-        <div><strong>Session:</strong> {html.escape(sess.id)} &middot; <strong>Status:</strong> {html.escape(sess.status)}</div>
-        <div style="margin-top:6px;font-size:16px;"><strong>Overall Score:</strong> <span style="color:#1d4ed8;">{overall} / 10</span></div>
-      </div>
-      <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;">
-        <thead><tr style="background:#f1f5f9;"><th style="text-align:left;padding:8px 10px;">Category</th><th style="text-align:left;padding:8px 10px;">Score</th></tr></thead>
-        <tbody>{cat_rows}</tbody>
-      </table>
-      <p style="margin:20px 0;">
-        <a href="{html.escape(pdf_url)}" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;margin-right:8px;">Download PDF Report</a>
-        <a href="{html.escape(dash_url)}" style="display:inline-block;background:#0f172a;color:#fff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;">View in Dashboard</a>
-      </p>
-      <p style="font-size:12px;color:#64748b;">Note: AI evaluations are evidence-based summaries for authorized human review only.</p>
-    </div>
-  </div>
-</body></html>"""
+        body_html = plain_text_to_html(body_text)
         for admin_email in admins:
             idemp = f"p3-admin-report-{sess.id}-{admin_email}"
             if s.scalar(select(EmailOutbox).where(EmailOutbox.idempotency_key == idemp)):

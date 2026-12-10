@@ -692,7 +692,44 @@
               <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 14px; color:#991b1b; font-size:0.86rem;">
                 Candidate was <strong>Rejected</strong>. Document verification and onboarding are locked.
               </div>
+            {% elif detail.onboarding.not_interested %}
+              <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 14px; color:#991b1b; font-size:0.86rem;">
+                Candidate replied <strong>NO, I AM NOT INTERESTED</strong> to the company policy
+                {% if detail.onboarding.policy.decided_at %}on {{ detail.onboarding.policy.decided_at }}{% endif %}.
+                Status: <strong>Not Interested</strong>. Document verification and onboarding are locked.
+              </div>
             {% else %}
+              <!-- Company policy acceptance (reply YES / NO to the Document Verification email) -->
+              {% set pol = detail.onboarding.policy %}
+              {% if pol.status %}
+                <div style="background:{{ '#f0fdf4' if pol.accepted else '#fffbeb' }}; border:1px solid {{ '#86efac' if pol.accepted else '#fde68a' }}; border-radius:8px; padding:10px 14px; margin-top:10px; font-size:0.86rem;">
+                  <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center;">
+                    <div>
+                      <strong>Company Policy:</strong>
+                      {% if pol.accepted %}
+                        <span class="badge badge-ok">Policy Accepted</span>
+                        <span class="muted">{{ pol.decided_at }}{% if pol.source == 'RECRUITER' %} &middot; recorded by recruiter{% else %} &middot; candidate replied by email{% endif %}</span>
+                      {% else %}
+                        <span class="badge badge-warn">Awaiting Candidate Reply</span>
+                        <span class="muted">Sent {{ pol.requested_at }} &middot; candidate must reply YES, I AM INTERESTED or NO, I AM NOT INTERESTED</span>
+                      {% endif %}
+                      <div class="muted" style="font-size:0.78rem; margin-top:3px;">
+                        Attached: {{ pol.documents | join(', ') if pol.documents else 'no policy file configured (config/policies)' }}
+                      </div>
+                    </div>
+                    {% if pol.pending %}
+                      <form method="post" action="/dashboard/{{ detail.app.id }}/onboarding/policy" style="display:flex; gap:6px; margin:0;"
+                            onsubmit="return confirm('Record this policy decision on behalf of the candidate?');">
+                        <button type="submit" name="decision" value="ACCEPT" class="btn btn-sm" style="background:#16a34a; color:#fff;">Record Acceptance</button>
+                        <button type="submit" name="decision" value="DECLINE" class="btn btn-sm" style="background:#dc2626; color:#fff;">Record Not Interested</button>
+                      </form>
+                    {% endif %}
+                  </div>
+                  {% if pol.pending and pol.required %}
+                    <div class="muted" style="font-size:0.78rem; margin-top:4px;">Final onboarding stays locked until the candidate accepts the policy.</div>
+                  {% endif %}
+                </div>
+              {% endif %}
               <!-- Step 4-6: Document Verification -->
               <div style="background:#fff; border:1px solid var(--border); border-radius:8px; padding:12px; margin-top:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -1018,5 +1055,6 @@
     })();
   </script>
   {% endif %}
+  {% include "_loading_overlay.html" %}
 </body>
 </html>

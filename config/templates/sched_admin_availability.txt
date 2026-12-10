@@ -1,5 +1,6 @@
 version: sched-v1
 subject: [VTAB Scheduling] {heading}: {candidate_name} - {job_title} ({round_name}) [{request_ref}]
+optional: candidate_email, admin_sched_url
 ---
 {heading}
 
@@ -15,7 +16,12 @@ Constraints : working days {working_days}, hours {working_hours}, minimum notice
 Attempt     : {attempt} (request {request_ref})
 
 {preference_block}
-=== How to reply ===
+Candidate email: {candidate_email}
+
+The quickest way is the scheduling page, where you can pick up to three date and time options, propose a custom date, or tell us none of the dates work:
+{admin_sched_url}
+
+=== Or reply by email ===
 Reply to this email. Put one line per available interview slot at the TOP of your reply, in this exact form:
 
   SLOT: 2026-12-10 11:00-11:45 IST

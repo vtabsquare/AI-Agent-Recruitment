@@ -1,0 +1,221 @@
+"""Email & candidate workflow enhancements: plain-text emails, loading overlay, policy acceptance by email reply."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import time
+
+import pytest
+from sqlalchemy import select
+
+from app.agents.onboarding_workflow import candidate_documents_url, get_workflow_state
+from app.agents.policy_acceptance import (
+    ACCEPT, AMBIGUOUS, DECLINE, apply_policy_decision, classify_policy_reply,
+)
+from app.db.models import Application, EmailMessage
+from app.services.plain_email import plain_text_to_html
+from tests.phase4_helpers import HARNESS_KW, client, complete_interview
+from tests.test_live_jitsi_interview import ADMIN, CAND
+
+SAMPLE_PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
+SAMPLE_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+SAMPLE_JPG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+
+
+@pytest.fixture
+def h(make_harness, tmp_path):
+    pol = tmp_path / "policies"
+    pol.mkdir()
+    (pol / "Code_of_Conduct.pdf").write_bytes(SAMPLE_PDF)
+    (pol / "notes.md").write_text("never attached")
+    return make_harness(**{**HARNESS_KW, "ai_autopilot_enabled": False, "policy_documents_dir": pol})
+
+
+def _auth_client(h):
+    c = client(h)
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"role": "recruiter", "exp": int(time.time()) + 3600}).encode()
+    ).decode().rstrip("=")
+    sig = hmac.new(h.ctx.settings.approval_secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    c.cookies.set("vtab_recruiter_session", f"{payload}.{sig}")
+    return c
+
+
+def _selected(h):
+    app, _ = complete_interview(h)
+    c = _auth_client(h)
+    r = c.post(f"/dashboard/{app.id}/select", data={"note": "Great interview"}, follow_redirects=False)
+    assert r.status_code == 303 and "msg=" in r.headers["location"]
+    h.run()
+    return app, c
+
+
+def _wf(h, app_id):
+    with h.ctx.db.session() as s:
+        return get_workflow_state(s.get(Application, app_id))
+
+
+def _reply(h, text, *, sender=CAND):
+    o = h.outbox("candidate_doc_verification", to=CAND)[-1]
+    h.send(sender=sender, sender_name="Kavya Iyer", subject="Re: " + o.subject, body=text,
+           in_reply_to=o.rfc822_message_id, references=o.references)
+    h.run()
+
+
+def _upload_all_and_submit(h, c, app):
+    with h.ctx.db.session() as s:
+        url = candidate_documents_url(h.ctx, s.get(Application, app.id))
+    tok = url.split("token=")[1]
+    for key, fname, blob, mime in [("aadhaar_card", "a.pdf", SAMPLE_PDF, "application/pdf"),
+                                   ("marksheet_10_12", "m.jpg", SAMPLE_JPG, "image/jpeg"),
+                                   ("degree_certificate", "d.png", SAMPLE_PNG, "image/png")]:
+        r = c.post(f"/candidate/documents/{app.id}/upload?token={tok}", data={"doc_key": key},
+                   files={"file": (fname, blob, mime)}, follow_redirects=False)
+        assert r.status_code == 303 and "ok=" in r.headers["location"]
+    assert c.post(f"/candidate/documents/{app.id}/submit?token={tok}", follow_redirects=False).status_code == 303
+    return tok
+
+
+# ----------------------------------------------------------------------------- parsing (unit)
+def test_policy_reply_parsing_reads_only_new_text():
+    assert classify_policy_reply("YES, I AM INTERESTED") == ACCEPT
+    assert classify_policy_reply("yes i'm interested, thank you!") == ACCEPT
+    assert classify_policy_reply("NO, I AM NOT INTERESTED") == DECLINE
+    assert classify_policy_reply("No - I am not interested anymore.") == DECLINE
+    assert classify_policy_reply("YES, I AM INTERESTED\nNO, I AM NOT INTERESTED") == AMBIGUOUS
+    quoted_only = ("Thanks for the email.\n\nOn Mon, 7 Dec 2026, HR wrote:\n"
+                   "> YES, I AM INTERESTED\n> NO, I AM NOT INTERESTED\n")
+    assert classify_policy_reply(quoted_only) is None
+    assert classify_policy_reply("Yes, I will upload my documents tomorrow.") is None
+
+
+def test_plain_text_html_has_no_cards_and_clickable_links():
+    out = plain_text_to_html("Dear A & B,\n\nUpload here: https://x.example/upload?token=abc.\n")
+    assert "white-space:pre-wrap" in out and "A &amp; B" in out
+    assert '<a href="https://x.example/upload?token=abc">https://x.example/upload?token=abc</a>.' in out
+    for clutter in ("<table", "border-radius", "background", "<button"):
+        assert clutter not in out
+
+
+# ----------------------------------------------------------------------------- email content
+def test_doc_verification_email_is_plain_text_with_policy_attached(h):
+    app, _ = _selected(h)
+    doc = h.outbox("candidate_doc_verification", to=CAND)[-1]
+    assert doc.status == "SENT"
+    assert [a["filename"] for a in doc.attachment_paths] == ["Code_of_Conduct.pdf"]
+    body = doc.body_text
+    for needle in ("YES, I AM INTERESTED", "NO, I AM NOT INTERESTED", "Code_of_Conduct.pdf", app.id,
+                   "Aadhaar Card", "Degree / Graduation Certificate", "/candidate/documents/"):
+        assert needle in body, needle
+    assert "<table" not in doc.body_html and "border-radius" not in doc.body_html
+    assert _wf(h, app.id)["policy_status"] == "Pending"
+    # every candidate email carries candidate, role and Application ID
+    sel = h.outbox("candidate_selected", to=CAND)[-1]
+    assert app.id in sel.body_text
+
+
+# ----------------------------------------------------------------------------- YES
+def test_yes_reply_accepts_policy_once(h):
+    app, _ = _selected(h)
+    _reply(h, "YES, I AM INTERESTED\n\nRegards,\nKavya")
+    wf = _wf(h, app.id)
+    assert wf["policy_status"] == "Accepted" and wf["status"] == "Policy Accepted"
+    assert any(x["status"] == "Policy Accepted" for x in wf["history"])
+    assert len(h.events(app.id, "POLICY_ACCEPTED")) == 1
+    sent_before = len(h.outbox())
+
+    # the same answer again is recorded as a duplicate and changes nothing
+    _reply(h, "Yes, I am interested")
+    assert len(h.events(app.id, "POLICY_ACCEPTED")) == 1
+    assert len(h.events(app.id, "POLICY_REPLY_DUPLICATE")) == 1
+    assert len(h.outbox()) == sent_before
+
+    # re-processing an already applied email is a no-op
+    with h.ctx.db.session() as s:
+        em = s.scalars(select(EmailMessage).where(EmailMessage.application_id == app.id,
+                                                  EmailMessage.direction == "IN")
+                       .order_by(EmailMessage.id)).all()[-2]
+        res = apply_policy_decision(s, h.ctx, s.get(Application, app.id), ACCEPT, actor=CAND, email=em)
+        assert res["result"] == "ALREADY_PROCESSED"
+
+
+def test_reply_from_another_address_is_not_applied(h):
+    app, _ = _selected(h)
+    _reply(h, "YES, I AM INTERESTED", sender="someone.else@example.org")
+    assert _wf(h, app.id)["policy_status"] == "Pending"
+    assert not h.events(app.id, "POLICY_ACCEPTED")
+
+
+# ----------------------------------------------------------------------------- NO
+def test_no_reply_stops_onboarding_and_notifies_recruiter(h):
+    app, c = _selected(h)
+    _reply(h, "NO, I AM NOT INTERESTED")
+    wf = _wf(h, app.id)
+    assert wf["policy_status"] == "Declined" and wf["status"] == "Not Interested"
+    assert len(h.events(app.id, "CANDIDATE_NOT_INTERESTED")) == 1
+
+    notice = h.outbox("recruiter_policy_notice", to=ADMIN)
+    assert len(notice) == 1 and notice[0].status == "SENT"
+    assert app.id in notice[0].body_text and "NOT INTERESTED" in notice[0].body_text
+
+    # locked: no uploads, no verification, no onboarding
+    with h.ctx.db.session() as s:
+        url = candidate_documents_url(h.ctx, s.get(Application, app.id))
+    tok = url.split("token=")[1]
+    r = c.post(f"/candidate/documents/{app.id}/upload?token={tok}", data={"doc_key": "aadhaar_card"},
+               files={"file": ("a.pdf", SAMPLE_PDF, "application/pdf")}, follow_redirects=False)
+    assert "err=" in r.headers["location"]
+    assert c.post(f"/dashboard/{app.id}/onboarding/verify-documents", data={"action": "APPROVE"}).status_code == 400
+    assert "NO, I AM NOT INTERESTED" in c.get(f"/dashboard/{app.id}").text
+
+    # a second NO does not notify the recruiter twice
+    _reply(h, "no, i am not interested")
+    assert len(h.outbox("recruiter_policy_notice", to=ADMIN)) == 1
+
+
+# ----------------------------------------------------------------------------- gating
+def test_onboarding_waits_for_policy_acceptance_then_completes(h):
+    app, c = _selected(h)
+    _upload_all_and_submit(h, c, app)
+    r = c.post(f"/dashboard/{app.id}/onboarding/verify-documents", data={"action": "APPROVE"},
+               follow_redirects=False)
+    assert r.status_code == 303
+    h.run()
+    wf = _wf(h, app.id)
+    assert wf["documents_verified"] and not wf.get("onboarded_at")
+    assert wf["status"] == "Awaiting Policy Acceptance"
+    assert not h.outbox("candidate_officially_onboarded")
+
+    manual = c.post(f"/dashboard/{app.id}/onboarding/approve-send", data={
+        "role_designation": "Data Analyst", "joining_date": "2027-01-15", "work_location": "Chennai",
+        "reporting_manager": "Anita Rao", "onboarding_instructions": "Report at 9:30 AM.",
+        "hr_contact_email": "hr@vtabsquare.com"})
+    assert manual.status_code == 400 and "has not accepted the company policy" in manual.text
+
+    _reply(h, "YES, I AM INTERESTED")
+    wf = _wf(h, app.id)
+    assert wf["policy_status"] == "Accepted" and wf.get("onboarded_at")
+    onb = h.outbox("candidate_officially_onboarded", to=CAND)
+    assert len(onb) == 1 and onb[0].status == "SENT"
+
+
+def test_recruiter_can_record_policy_decision(h):
+    app, c = _selected(h)
+    r = c.post(f"/dashboard/{app.id}/onboarding/policy", data={"decision": "ACCEPT"}, follow_redirects=False)
+    assert r.status_code == 303 and "msg=" in r.headers["location"]
+    wf = _wf(h, app.id)
+    assert wf["policy_status"] == "Accepted" and wf["policy_decision_source"] == "RECRUITER"
+    assert c.post(f"/dashboard/{app.id}/onboarding/policy", data={"decision": "MAYBE"}).status_code == 400
+
+
+# ----------------------------------------------------------------------------- loading overlay
+def test_pages_include_loading_overlay(h):
+    app, c = _selected(h)
+    page = c.get(f"/dashboard/{app.id}").text
+    assert 'id="vtabLoading"' in page and "Processing Your Request..." in page
+    with h.ctx.db.session() as s:
+        url = candidate_documents_url(h.ctx, s.get(Application, app.id))
+    portal = c.get(url.split("8000", 1)[1] if "8000" in url else url).text
+    assert 'id="vtabLoading"' in portal and "Uploading Document..." in portal

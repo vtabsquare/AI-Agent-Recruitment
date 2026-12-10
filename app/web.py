@@ -3384,18 +3384,36 @@ def create_app(
     register_phase4_routes(app, ctx)
 
     # ----------------------------------------------------------------------- Selection, Documents & Onboarding Workflow + Candidate Portals
+    def _action_done(app_id: str, message: str) -> RedirectResponse:
+        """Spec 2: every dashboard action ends with a visible success banner."""
+        from urllib.parse import quote_plus
+        return RedirectResponse(url=f"/dashboard/{app_id}?msg={quote_plus(message)}", status_code=303)
+
+    def _action_failed(request: Request, app_id: str, message: str):
+        """Spec 2: a failed action re-renders the candidate page with a clear error banner (still HTTP 400)."""
+        resp = dashboard_detail(request, app_id, err=message)
+        resp.status_code = 400
+        return resp
+
     @app.post("/dashboard/{app_id}/select")
-    def dashboard_select_candidate(app_id: str, background_tasks: BackgroundTasks, note: str = Form(default="")):
+    def dashboard_select_candidate(request: Request, app_id: str, background_tasks: BackgroundTasks,
+                                   note: str = Form(default="")):
         from app.agents.onboarding_workflow import _dispatch_best_effort, select_candidate
+        err: str | None = None
         with ctx.db.session() as s:
             try:
                 res = select_candidate(s, ctx, app_id, actor="recruiter", note=note)
             except ValueError as e:
-                raise HTTPException(status_code=400, detail=str(e))
+                err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
         oids = res.get("outbox_ids") or []
         if oids:
             background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
-        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+        if res.get("already_selected"):
+            return _action_done(app_id, "Candidate was already selected - no emails were re-sent.")
+        return _action_done(app_id, "Candidate selected. The selection and document verification emails "
+                                    "(with the company policy documents) are being sent.")
 
     @app.post("/dashboard/{app_id}/manual-evaluation")
     def dashboard_manual_evaluation(
@@ -3430,16 +3448,22 @@ def create_app(
                                 status_code=303)
 
     @app.post("/dashboard/{app_id}/reject")
-    def dashboard_reject_candidate(app_id: str, background_tasks: BackgroundTasks, note: str = Form(default="")):
+    def dashboard_reject_candidate(request: Request, app_id: str, background_tasks: BackgroundTasks,
+                                   note: str = Form(default="")):
         from app.agents.onboarding_workflow import _dispatch_best_effort, reject_candidate
+        err: str | None = None
         with ctx.db.session() as s:
             try:
                 res = reject_candidate(s, ctx, app_id, actor="recruiter", note=note)
             except ValueError as e:
-                raise HTTPException(status_code=400, detail=str(e))
+                err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
         if res.get("outbox_id"):
             background_tasks.add_task(_dispatch_best_effort, ctx, res.get("outbox_id"))
-        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+        if res.get("already_rejected"):
+            return _action_done(app_id, "Candidate was already rejected - no email was re-sent.")
+        return _action_done(app_id, "Candidate rejected. The rejection email is being sent.")
 
     @app.get("/dashboard/{app_id}/onboarding/documents/{doc_key}")
     def dashboard_view_candidate_doc(app_id: str, doc_key: str):
@@ -3479,53 +3503,96 @@ def create_app(
         elif action.startswith("CORRECT_ONE:"):
             correction_docs = [action.split(":", 1)[1]]
             action = "REQUEST_CORRECTION"
+        err: str | None = None
         with ctx.db.session() as s:
             try:
                 res = verify_candidate_documents(
                     s, ctx, app_id, action, actor="recruiter", doc_key=doc_key, correction_docs=correction_docs, note=note
                 )
             except ValueError as e:
-                raise HTTPException(status_code=400, detail=str(e))
+                err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
         if res.get("outbox_id"):
             background_tasks.add_task(_dispatch_best_effort, ctx, res.get("outbox_id"))
-        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+        return _action_done(app_id, f"Document verification updated. Current status: {res.get('status') or 'updated'}.")
 
     @app.post("/dashboard/{app_id}/onboarding/approve-send")
     async def dashboard_approve_send_onboarding(request: Request, app_id: str, background_tasks: BackgroundTasks):
         from app.agents.onboarding_workflow import _dispatch_best_effort, approve_and_send_onboarding
         form = await request.form()
         data = {k: str(v) for k, v in form.items()}
+        err: str | None = None
         with ctx.db.session() as s:
             try:
                 res = approve_and_send_onboarding(s, ctx, app_id, data, actor="recruiter")
             except ValueError as e:
-                raise HTTPException(status_code=400, detail=str(e))
+                err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
         oids = res.get("outbox_ids") or ([res["outbox_id"]] if res.get("outbox_id") else [])
         if oids:
             background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
-        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+        if res.get("already_onboarded"):
+            return _action_done(app_id, "Candidate is already onboarded - no email was re-sent.")
+        return _action_done(app_id, "Onboarding approved. The onboarding confirmation email is being sent.")
 
     @app.post("/dashboard/{app_id}/onboarding/status")
-    def dashboard_update_onboarding_status(app_id: str, background_tasks: BackgroundTasks, status: str = Form(...), note: str = Form(default="")):
+    def dashboard_update_onboarding_status(request: Request, app_id: str, background_tasks: BackgroundTasks,
+                                           status: str = Form(...), note: str = Form(default="")):
         from app.agents.onboarding_workflow import _dispatch_best_effort, update_joining_status
+        err: str | None = None
         with ctx.db.session() as s:
             try:
                 res = update_joining_status(s, ctx, app_id, status, actor="recruiter", note=note)
             except ValueError as e:
-                raise HTTPException(status_code=400, detail=str(e))
+                err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
         oids = res.get("outbox_ids") or ([res["outbox_id"]] if res.get("outbox_id") else [])
         if oids:
             background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
-        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+        if res.get("unchanged"):
+            return _action_done(app_id, f"Status is already {status} - nothing changed.")
+        return _action_done(app_id, f"Joining status updated to {status}.")
+
+    @app.post("/dashboard/{app_id}/onboarding/policy")
+    def dashboard_record_policy_decision(request: Request, app_id: str, background_tasks: BackgroundTasks,
+                                         decision: str = Form(...)):
+        """Recruiter records the candidate's policy decision (e.g. replied outside the email thread or by phone)."""
+        from app.agents.onboarding_workflow import _dispatch_best_effort
+        from app.agents.policy_acceptance import ACCEPT, DECLINE, apply_policy_decision
+        dec = (decision or "").strip().upper()
+        err: str | None = None
+        with ctx.db.session() as s:
+            a = s.get(Application, app_id)
+            if a is None:
+                raise HTTPException(status_code=404, detail="Application not found")
+            try:
+                if dec not in (ACCEPT, DECLINE):
+                    raise ValueError("Invalid policy decision.")
+                res = apply_policy_decision(s, ctx, a, dec, actor="recruiter", source="RECRUITER")
+            except ValueError as e:
+                err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
+        background_tasks.add_task(_dispatch_best_effort, ctx, "policy")
+        labels = {"ACCEPTED": "Policy acceptance recorded. Onboarding can now continue.",
+                  "DECLINED": "Candidate marked Not Interested. Onboarding has been stopped and recruiters notified.",
+                  "DUPLICATE": "This policy decision was already recorded."}
+        return _action_done(app_id, labels.get(res["result"], "Policy decision recorded for recruiter review."))
 
     @app.post("/dashboard/{app_id}/onboarding/retry-email/{outbox_id}")
     def dashboard_retry_onboarding_email(app_id: str, outbox_id: str, background_tasks: BackgroundTasks):
+        from urllib.parse import quote_plus
         from app.agents.onboarding_workflow import _dispatch_best_effort, retry_onboarding_email
         with ctx.db.session() as s:
             ok = retry_onboarding_email(s, app_id, outbox_id, actor="recruiter")
         if ok:
             background_tasks.add_task(_dispatch_best_effort, ctx, outbox_id)
-        return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
+            return _action_done(app_id, "Email re-queued for delivery.")
+        return RedirectResponse(url=f"/dashboard/{app_id}?err={quote_plus('This email cannot be retried.')}",
+                                status_code=303)
 
     @app.get("/candidate/documents/{app_id}", response_class=HTMLResponse)
     def candidate_documents_portal(request: Request, app_id: str, token: str = "", err: str = "", ok: str = ""):

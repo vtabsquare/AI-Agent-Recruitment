@@ -6,6 +6,8 @@ re-verifies the signed, recipient-bound token. Decision tokens are single-use (u
 from __future__ import annotations
 
 import html
+from functools import lru_cache
+from pathlib import Path
 from typing import Callable
 
 from fastapi import FastAPI, Form, Request
@@ -46,8 +48,18 @@ def _detail_fields(ctx: AppContext, prefill: dict | None = None) -> str:
     return "\n".join(rows)
 
 
+@lru_cache(maxsize=1)
+def _loading_overlay() -> str:
+    """Shared loading overlay / duplicate-submit guard (same partial the Jinja pages include)."""
+    try:
+        return (Path(__file__).parent / "web_templates" / "_loading_overlay.html").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def _page(title: str, body: str, ok: bool = True, status: int = 200) -> HTMLResponse:
     color = "#065f46" if ok else "#991b1b"
+    overlay = _loading_overlay()
     return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VTAB Square Recruitment</title><link rel="icon" type="image/svg+xml" href="/favicon.svg" /><link rel="shortcut icon" href="/favicon.ico" />
 <meta name="robots" content="noindex"><style>
 body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#f4f7fb;margin:0;padding:28px 16px;color:#182230}}
@@ -62,7 +74,7 @@ button{{padding:10px 18px;border-radius:6px;border:0;background:#1d4ed8;color:#f
 button:hover{{background:#1e40af}}
 .box{{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px;margin:12px 0;font-size:14px;line-height:1.5}}
 table{{border-collapse:collapse;width:100%;font-size:13px}} td,th{{border-bottom:1px solid #e5e5e5;padding:8px 6px;text-align:left}}
-.note{{color:#64748b;font-size:13px}}</style></head><body><div class="card"><div class="hdr"><small>VTAB Square Recruitment</small><h1>{_e(title)}</h1></div><div class="cnt">{body}</div></div></body></html>""",
+.note{{color:#64748b;font-size:13px}}</style></head><body><div class="card"><div class="hdr"><small>VTAB Square Recruitment</small><h1>{_e(title)}</h1></div><div class="cnt">{body}</div></div>{overlay}</body></html>""",
                         status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 

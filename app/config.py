@@ -135,6 +135,12 @@ class Settings(BaseModel):
     jobs_config_file: Path = PROJECT_ROOT / "config/jobs.json"
     sync_jobs_on_start: bool = True
     templates_dir: Path = PROJECT_ROOT / "config/templates"
+    # Company policy documents attached to the Document Verification email (spec 3). Every PDF/DOC/DOCX in
+    # POLICY_DOCUMENTS_DIR is attached, or list explicit files in POLICY_DOCUMENTS (comma separated).
+    policy_documents_dir: Path = PROJECT_ROOT / "config/policies"
+    policy_documents: list[str] = Field(default_factory=list)
+    # Require the candidate's "YES, I AM INTERESTED" reply before final onboarding can be approved.
+    require_policy_acceptance: bool = True
 
     # --- Simulation folders ---
     sim_inbox_dir: Path = PROJECT_ROOT / "var/sim/inbox"
@@ -383,6 +389,9 @@ class Settings(BaseModel):
             jobs_config_file=_path(e("JOBS_CONFIG_FILE"), "config/jobs.json"),
             sync_jobs_on_start=_bool(e("SYNC_JOBS_ON_START"), True),
             templates_dir=_path(e("TEMPLATES_DIR"), "config/templates"),
+            policy_documents_dir=_path(e("POLICY_DOCUMENTS_DIR"), "config/policies"),
+            policy_documents=[f.strip() for f in (e("POLICY_DOCUMENTS") or "").split(",") if f.strip()],
+            require_policy_acceptance=_bool(e("REQUIRE_POLICY_ACCEPTANCE"), True),
             sim_inbox_dir=_path(e("SIM_INBOX_DIR"), "var/sim/inbox"),
             sim_outbox_dir=_path(e("SIM_OUTBOX_DIR"), "var/sim/outbox"),
             log_level=(e("LOG_LEVEL") or "INFO").upper(),

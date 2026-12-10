@@ -70,7 +70,7 @@ def test_recruiter_email_has_profile_summary_link_and_resume(h):
         assert needle in body, needle
     if h.settings.meeting_provider == "jitsi":
         assert "/interview/recruiter/" in body and "token=REC-" in body
-    for needle in ("Candidate Profile", "Kavya Iyer", "Power BI", "Profile Summary", "Acme Retail Analytics"):
+    for needle in ("CANDIDATE PROFILE", "Kavya Iyer", "Power BI", "Profile summary", "Acme Retail Analytics"):
         assert needle in m.body_html, needle
     # original resume attached, owned by this application only
     atts = m.attachment_paths or []
@@ -96,7 +96,7 @@ def test_resume_attachment_is_delivered_by_the_dispatcher(h):
         assert row.status == "SENT", row.last_error
     sent = list(h.settings.sim_outbox_dir.rglob("*.eml"))
     blob = b"".join(p.read_bytes() for p in sent if SUBJECT.encode() in p.read_bytes()
-                    or b"Candidate Profile" in p.read_bytes())
+                    or b"Candidate Profile" in p.read_bytes() or b"Recruitment Process" in p.read_bytes())
     assert b"Resume.pdf" in blob
 
 

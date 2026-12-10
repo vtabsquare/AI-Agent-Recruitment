@@ -5,15 +5,12 @@ inside the same DB transaction as the state change that caused it (transactional
 """
 from __future__ import annotations
 
-import html
 import re
 import string
 from datetime import timedelta
 from email.utils import make_msgid
 from functools import lru_cache
 from pathlib import Path
-
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -28,6 +25,7 @@ from app.domain.states import AppState
 from app.integrations.mail_base import MailAuthError, MailPermanentError
 from app.logging_setup import correlation_id_var, emit_activity, get_logger, log_context
 from app.services.events_bus import publish_status
+from app.services.plain_email import context_footer, plain_text_to_html
 from app.services.settings_store import OUTBOUND_PAUSED, get_setting
 from app.services.workflow import audit, backoff_seconds, record_event, transition
 
@@ -62,35 +60,52 @@ class TemplateError(Exception):
 
 
 @lru_cache(maxsize=64)
-def _load_template(templates_dir: str, key: str) -> tuple[str, str, str]:
-    raw = (Path(templates_dir) / f"{key}.txt").read_text(encoding="utf-8")
+def _load_template(templates_dir: str, key: str) -> tuple[str, str, str, frozenset]:
+    raw = (Path(templates_dir) / f"{key}.txt").read_text(encoding="utf-8").replace("\r\n", "\n")
     head, sep, body = raw.partition("\n---\n")
     if not sep:
         raise TemplateError(f"template {key} missing '---' separator")
     meta = dict(line.split(":", 1) for line in head.splitlines() if ":" in line)
-    return meta["version"].strip(), meta["subject"].strip(), body.strip() + "\n"
+    optional = frozenset(x.strip() for x in meta.get("optional", "").split(",") if x.strip())
+    return meta["version"].strip(), meta["subject"].strip(), body.strip() + "\n", optional
 
 
 def render(templates_dir: Path, key: str, variables: dict) -> tuple[str, str, str]:
-    version, subject, body = _load_template(str(templates_dir), key)
+    """Render a plain-text email template.
+
+    Variables named in the template's optional `optional:` header line default to an empty string;
+    every other placeholder must be supplied.
+    """
+    version, subject, body, optional = _load_template(str(templates_dir), key)
     needed = {f for _, f, _, _ in string.Formatter().parse(subject + body) if f}
-    missing = needed - set(variables)
+    missing = needed - set(variables) - optional
     if missing:
         raise TemplateError(f"template {key} missing variables: {sorted(missing)}")
-    safe = {k: str(v) for k, v in variables.items()}
+    safe = {k: "" for k in optional}
+    safe.update({k: str(v) for k, v in variables.items()})
     subj = re.sub(r"[\r\n]+", " ", subject.format(**safe))[:250]
-    return version, subj, body.format(**safe)
+    text = re.sub(r"\n{3,}", "\n\n", body.format(**safe))  # an empty optional block never leaves a gap
+    return version, subj, text
 
 
-def render_html(templates_dir: Path, key: str, variables: dict) -> str:
-    html_file = Path(templates_dir) / f"{key}.html"
-    if not html_file.exists():
-        return ""
-    env = Environment(
-        loader=FileSystemLoader(str(templates_dir)),
-        autoescape=select_autoescape(["html", "xml"]),
+def _with_context_footer(s: Session, ctx: AppContext, application: Application | None, body: str,
+                         variables: dict, to_addr: str) -> str:
+    """Spec 4: every application email names the candidate, the applied role and the Application ID.
+
+    Templates that already mention the Application ID are left untouched.
+    """
+    if application is None or not body or application.id in body:
+        return body
+    cand = s.get(Candidate, application.candidate_id) if application.candidate_id else None
+    job = s.get(JobOpening, application.job_id) if application.job_id else None
+    is_candidate = to_addr == (application.reply_to_addr or "").strip().lower()
+    footer = context_footer(
+        candidate_name=str(variables.get("candidate_name") or safe_name(cand.full_name if cand else None)),
+        job_title=str(variables.get("job_title") or (job.title if job else "") or ""),
+        application_ref=application.id,
+        hr_contact=str(variables.get("hr_contact_email") or ctx.settings.mailbox or "") if is_candidate else "",
     )
-    return env.get_template(f"{key}.html").render(**variables)
+    return body.rstrip("\n") + "\n" + footer
 
 
 def safe_name(name: str | None) -> str:
@@ -309,10 +324,12 @@ def enqueue_email(
 
     variables = {"company_name": st.company_name, **variables}
     if subject_override is not None and body_override is not None:
-        version, subject, body, body_html = "v1", subject_override, body_override, ""
+        version, subject, body = "v1", subject_override, body_override
     else:
         version, subject, body = render(st.templates_dir, template_key, variables)
-        body_html = render_html(st.templates_dir, template_key, variables)
+    body = _with_context_footer(s, ctx, application, body, variables, to_addr)
+    # Spec 1: emails are plain text; the HTML part is the same text with clickable links (no cards).
+    body_html = plain_text_to_html(body)
     domain = st.mailbox.split("@")[-1]
     rfc_msg_id = make_msgid(domain=domain)
     email_thread_id: str | None = None
@@ -523,7 +540,7 @@ def _dispatch_group(ctx: AppContext, oids: list[str]) -> int:
         if len(valid_rows) == 1:
             out = OutgoingEmail(
                 to_addr=first_row.to_addr, subject=first_row.subject, body_text=first_row.body_text,
-                body_html=first_row.body_html or "", rfc822_message_id=first_row.rfc822_message_id,
+                body_html=plain_text_to_html(first_row.body_text), rfc822_message_id=first_row.rfc822_message_id,
                 thread_id=first_row.thread_id, in_reply_to=first_row.in_reply_to,
                 references=first_row.references, outbox_id=first_row.id,
                 attachments=_load_attachments(ctx, first_row),
@@ -532,8 +549,6 @@ def _dispatch_group(ctx: AppContext, oids: list[str]) -> int:
             seen_att: set[tuple[str, str]] = set()
             merged_atts = []
             text_sections: list[str] = []
-            html_sections: list[str] = []
-            any_html = any(bool(r.body_html) for r in valid_rows)
             for idx, r in enumerate(valid_rows, 1):
                 for att in _load_attachments(ctx, r):
                     key = (att.filename, hashlib.sha256(att.data).hexdigest())
@@ -541,21 +556,15 @@ def _dispatch_group(ctx: AppContext, oids: list[str]) -> int:
                         seen_att.add(key)
                         merged_atts.append(att)
                 text_sections.append(f"--- Update {idx}: {r.subject} ---\n{r.body_text.strip()}")
-                if any_html:
-                    part_html = r.body_html or f"<pre style='white-space:pre-wrap;font-family:inherit;'>{html.escape(r.body_text)}</pre>"
-                    html_sections.append(
-                        f'<div style="border-top:1px solid #e2e8f0;padding-top:12px;margin-top:12px;">'
-                        f'<div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Update {idx}: {html.escape(r.subject)}</div>'
-                        f'{part_html}</div>'
-                    )
+            merged_text = "\n\n".join(text_sections) + "\n"
             subj = first_row.subject if st.email_thread_unify_subject else (
                 f"{first_row.subject} (+{len(valid_rows) - 1} updates)"[:250]
             )
             out = OutgoingEmail(
                 to_addr=first_row.to_addr,
                 subject=subj,
-                body_text="\n\n".join(text_sections) + "\n",
-                body_html="\n".join(html_sections) if any_html else "",
+                body_text=merged_text,
+                body_html=plain_text_to_html(merged_text),
                 rfc822_message_id=valid_rows[-1].rfc822_message_id,
                 thread_id=first_row.thread_id,
                 in_reply_to=first_row.in_reply_to,
@@ -671,8 +680,9 @@ def _dispatch_one(ctx: AppContext, oid: str) -> bool:
                 eth = s.get(EmailThread, row.email_thread_id)
                 if eth and eth.provider_thread_id:
                     row.thread_id = eth.provider_thread_id
+            # HTML is always derived from the plain text, also for rows queued outside enqueue_email.
             out = OutgoingEmail(to_addr=row.to_addr, subject=row.subject, body_text=row.body_text,
-                                body_html=row.body_html or "",
+                                body_html=plain_text_to_html(row.body_text),
                                 rfc822_message_id=row.rfc822_message_id, thread_id=row.thread_id,
                                 in_reply_to=row.in_reply_to, references=row.references, outbox_id=row.id,
                                 attachments=raw_atts)

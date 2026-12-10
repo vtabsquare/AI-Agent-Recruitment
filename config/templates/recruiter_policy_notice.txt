@@ -1,0 +1,20 @@
+version: v1
+subject: Candidate {notice_title}: {candidate_name} - {job_title} [{application_ref}]
+---
+Dear Recruiter,
+
+You are receiving this email because of a company policy reply from a selected candidate.
+
+{notice_body}
+
+Candidate      : {candidate_name}
+Candidate Email: {candidate_email}
+Applied Role   : {job_title}
+Application ID : {application_ref}
+Updated At     : {updated_at}
+
+Open the candidate in the Recruitment Dashboard:
+{dashboard_url}
+
+Regards,
+{company_name} Recruitment System

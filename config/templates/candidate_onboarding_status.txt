@@ -1,5 +1,6 @@
 version: v1
 subject: Onboarding Status Update: {status} - {job_title}
+optional: note_line
 ---
 Dear {candidate_name},
 
@@ -7,6 +8,8 @@ Your onboarding status for {job_title} at {company_name} (Application ID: {appli
 
 Current Status : {status}
 Next Steps     : {next_steps}
+
+{note_line}
 
 For any questions, contact HR/Admin at {hr_contact_email}.
 

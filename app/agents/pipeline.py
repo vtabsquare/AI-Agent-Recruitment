@@ -221,6 +221,12 @@ def handle_inbound(ctx: AppContext, s: Session, task: AgentTask) -> None:
     # Phase 2: scheduling replies (admin availability, candidate slot answers, scheduling commands) are
     # handled by the Scheduling Agent before Phase 1 intent classification.
     # Phase 4: evaluation decision replies, onboarding replies/bounces (Follow-up Agent) are routed first.
+    # Company policy replies ("YES, I AM INTERESTED" / "NO, I AM NOT INTERESTED") come before those: they are
+    # applied only for a candidate with a pending policy request and a strict sender + thread/Application ID match.
+    from app.agents.policy_acceptance import route_policy_reply
+    if route_policy_reply(ctx, s, em, atts):
+        return
+
     from app.agents.followup import route_onboarding_inbound
     if route_onboarding_inbound(ctx, s, em, atts):
         return

@@ -17,6 +17,7 @@ from app.agents.onboarding_workflow import (
     upload_candidate_document,
     verify_candidate_documents,
 )
+from app.agents.policy_acceptance import ACCEPT, apply_policy_decision
 from app.db.models import Application, EmailOutbox
 from app.web import create_app
 from tests.live_helpers import ADMIN, weekday
@@ -59,6 +60,7 @@ def _run_candidate_lifecycle(h, *, sender: str, name: str, role: str, slot_key: 
 
     with h.ctx.db.session() as s:
         select_candidate(s, h.ctx, app_id, actor=ADMIN, note="Selected after interview")
+        apply_policy_decision(s, h.ctx, s.get(Application, app_id), ACCEPT, actor=ADMIN, source="RECRUITER")
         for doc_key in DOC_LABELS:
             upload_candidate_document(s, h.ctx, app_id, doc_key=doc_key, filename=f"{doc_key}.pdf", data=b"%PDF-1.4\n%ok\n")
         submit_candidate_documents(s, h.ctx, app_id)

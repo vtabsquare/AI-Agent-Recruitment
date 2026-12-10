@@ -438,7 +438,12 @@
   $("endBtn").onclick = async () => {
     if (!confirm("End the interview for everyone? The meeting will be closed and the final AI Evaluation Report generated.")) return;
     $("endBtn").disabled = true;
-    try { await L.api("/end", { method: "POST" }); closeAndRedirect(); }
+    try {
+      await VtabLoading.run("Evaluating Interview & Generating Report...", () => L.api("/end", { method: "POST" }),
+        { keepOpen: true, failure: "Could not end the interview." });
+      VtabLoading.show("Report generated. Redirecting to the dashboard...");
+      closeAndRedirect();
+    }
     catch (e) { L.toast(e.message); $("endBtn").disabled = false; }
   };
 
@@ -521,5 +526,6 @@
   L.connect(onEvent, rehydrate);
 })();
 </script>
+  {% include "_loading_overlay.html" %}
 </body>
 </html>

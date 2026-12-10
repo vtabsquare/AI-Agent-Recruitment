@@ -352,12 +352,24 @@ if (TASKS.length) {
     }
     document.getElementById('codeOut').textContent = JSON.stringify(r, null, 2);
   };
-  document.getElementById('btnFinishInterview').onclick = async () => {
-    const r = await api('/complete', 'POST', {});
-    if (r.status) document.getElementById('statusBadge').textContent = r.status;
-    document.getElementById('codingStatus').textContent = 'Interview completed! Thank you.';
+  document.getElementById('btnFinishInterview').onclick = async (ev) => {
+    const btn = ev.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const r = await VtabLoading.run('Evaluating Interview & Generating Report...', async () => {
+        const res = await api('/complete', 'POST', {});
+        if (res && res.detail && !res.status) throw new Error(typeof res.detail === 'string' ? res.detail : 'Could not complete the interview.');
+        return res;
+      }, { success: 'Interview submitted successfully. Thank you!', failure: 'Interview could not be submitted.' });
+      if (r.status) document.getElementById('statusBadge').textContent = r.status;
+      document.getElementById('codingStatus').textContent = 'Interview completed! Thank you.';
+    } catch (e) {
+      btn.disabled = false;
+    }
   };
 }
 </script>
+  {% include "_loading_overlay.html" %}
 </body>
 </html>

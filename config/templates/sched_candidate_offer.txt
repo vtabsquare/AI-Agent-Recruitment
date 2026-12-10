@@ -1,5 +1,6 @@
 version: sched-v1
 subject: Interview time options - {job_title} at {company_name}
+optional: candidate_sched_url
 ---
 Dear {candidate_name},
 
@@ -11,12 +12,15 @@ Interview : {round_name} ({interview_type}, {duration} minutes)
 Available times ({display_tz}):
 {options}
 
-How to reply (reply to this email):
+Choose your slot on the scheduling page (you can also request a different date and time there):
+{candidate_sched_url}
+
+Or reply to this email:
   - To accept, reply with the option number, e.g. "2" or "Option 2".
   - To ask for different times, reply with your preferred date(s), time(s) and timezone.
   - If you do not wish to proceed with the interview, reply "DECLINE".
 
-Please reply by {expires_at}. After that these times may no longer be available.
+Please choose a slot within 24 hours, by {expires_at}. After that these times may no longer be available.
 
 Offer reference: {offer_ref}
 

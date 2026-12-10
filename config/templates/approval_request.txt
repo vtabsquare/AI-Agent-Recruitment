@@ -1,5 +1,6 @@
 version: v2
 subject: [VTAB Approval] {application_ref} - {job_title} - {candidate_name} [{approval_ref}]
+optional: resume_filename, resume_view_url, resume_download_url, review_url
 ---
 ========================================================================
 CANDIDATE APPLICATION & AI SCREENING FORM (REVIEW REQUIRED)
@@ -17,6 +18,13 @@ Current Company         : {current_company}
 Educational Qualification: {education}
 Technical Skills        : {technical_skills}
 Email Received Date     : {received_at}
+
+Resume File             : {resume_filename}
+View Resume             : {resume_view_url}
+Download Resume         : {resume_download_url}
+
+Review the full screening report and approve or reject inside the application:
+{review_url}
 
 --- 2. AI ROLE-BASED SCREENING REPORT (ADVISORY) ---
 Screening Status        : {screening_status}

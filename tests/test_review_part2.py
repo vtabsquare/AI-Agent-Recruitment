@@ -59,7 +59,7 @@ def test_exactly_one_consolidated_email_with_six_sections_pdfs_and_no_duplicates
     assert ("Recommended" in m.subject or "Recommended" in m.body_text) and len(m.body_text) < 3000  # compact
     names = sorted(a["filename"] for a in m.attachment_paths)
     assert names[0].startswith("evaluation_") and names[1].startswith("live_interview_report_")
-    assert "6. Recruiter Review" in m.body_html and "Review on Dashboard" in m.body_html
+    assert "6. RECRUITER REVIEW" in m.body_html and "Review on the dashboard" in m.body_html
     run = run_of(h, sid)
     assert run.status == "ADMIN_REVIEW_PENDING"  # the on-sent hook still drives the Phase 4 state machine
 

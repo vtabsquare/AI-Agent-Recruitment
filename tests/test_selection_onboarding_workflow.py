@@ -11,7 +11,7 @@ import pytest
 
 from app.agents.onboarding_workflow import candidate_documents_url, candidate_portal_url
 from app.db.models import Application, EmailOutbox
-from tests.phase4_helpers import HARNESS_KW, client, complete_interview
+from tests.phase4_helpers import HARNESS_KW, candidate_reply, client, complete_interview
 
 
 @pytest.fixture
@@ -59,6 +59,12 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     assert len(doc_mails) == 1
     assert doc_mails[0].subject in {"Congratulations! You Have Been Selected - Document Verification Required", "Recruitment Process – Kavya Iyer – Data Analyst"}
     assert doc_mails[0].status == "SENT"
+    assert "YES, I AM INTERESTED" in doc_mails[0].body_text and "NO, I AM NOT INTERESTED" in doc_mails[0].body_text
+
+    # 2b. Candidate accepts the company policy by replying to the Document Verification email
+    candidate_reply(h, "YES, I AM INTERESTED", template="candidate_doc_verification")
+    with h.ctx.db.session() as s:
+        assert s.get(Application, app.id).profile_snapshot["onboarding_workflow"]["policy_status"] == "Accepted"
 
     # Duplicate approve click does not send duplicate emails
     assert c.post(f"/dashboard/{app.id}/select", follow_redirects=False).status_code == 303

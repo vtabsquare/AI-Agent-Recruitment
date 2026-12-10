@@ -107,7 +107,7 @@ def test_candidate_yes_locks_confirms_and_emails_both_without_recruiter_click(h)
     # final confirmation to BOTH sides; no "please confirm" request to the recruiter
     assert h.outbox("sched_candidate_confirmation_live", to="kavya.iyer@example.org")
     rec = h.outbox("sched_interviewer_confirmation_live", to=ADMIN)
-    assert rec and rec[-1].attachment_paths and "Profile Summary" in rec[-1].body_html
+    assert rec and rec[-1].attachment_paths and "Profile summary" in rec[-1].body_html
     assert not h.outbox("sched_admin_candidate_selected", to=ADMIN)
     # the slot is BOOKED for every other candidate
     other = _apply(h, "other.cand@example.org", "Other Cand")

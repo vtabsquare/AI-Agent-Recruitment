@@ -1,0 +1,118 @@
+<!-- Spec 2: shared loading overlay, duplicate-submit guard and result banner. Plain HTML (no Jinja) so
+     inline pages can embed it too. API: VtabLoading.show(msg), .hide(), .banner(text, ok), .run(msg, fn). -->
+<style>
+  #vtabLoading{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:10000}
+  #vtabLoading.vl-show{display:flex}
+  #vtabLoading .vl-box{background:#fff;border-radius:12px;padding:22px 28px;display:flex;align-items:center;gap:16px;
+    box-shadow:0 18px 50px rgba(15,23,42,.35);max-width:90vw;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+  #vtabLoading .vl-spin{width:30px;height:30px;flex:0 0 30px;border:3px solid #e2e8f0;border-top-color:#2563eb;border-radius:50%;
+    animation:vlspin .85s linear infinite}
+  #vtabLoading .vl-msg{font-size:16px;font-weight:700;color:#0f172a}
+  #vtabLoading .vl-sub{font-size:12.5px;color:#64748b;margin-top:3px}
+  @keyframes vlspin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion: reduce) { #vtabLoading .vl-spin { animation-duration: 2.5s; } }
+  #vtabBanner{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:10001;display:none;max-width:min(640px,92vw);
+    padding:12px 18px;border-radius:10px;font:600 14px system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+    box-shadow:0 10px 30px rgba(15,23,42,.25)}
+  #vtabBanner.vl-ok{display:block;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
+  #vtabBanner.vl-err{display:block;background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+  button.vl-busy,input.vl-busy{opacity:.6;cursor:progress !important}
+</style>
+<div id="vtabLoading" role="alertdialog" aria-modal="true" aria-live="assertive" aria-hidden="true">
+  <div class="vl-box">
+    <div class="vl-spin" aria-hidden="true"></div>
+    <div>
+      <div class="vl-msg" id="vtabLoadingMsg">Processing Your Request...</div>
+      <div class="vl-sub">Please wait and do not close or refresh this page.</div>
+    </div>
+  </div>
+</div>
+<div id="vtabBanner" role="status" aria-live="polite"></div>
+<script>
+(function () {
+  if (window.VtabLoading) return;
+  var overlay = document.getElementById("vtabLoading");
+  var msgEl = document.getElementById("vtabLoadingMsg");
+  var banner = document.getElementById("vtabBanner");
+  var bannerTimer = null;
+
+  function show(text) {
+    msgEl.textContent = text || "Processing Your Request...";
+    overlay.classList.add("vl-show");
+    overlay.setAttribute("aria-hidden", "false");
+  }
+  function hide() {
+    overlay.classList.remove("vl-show");
+    overlay.setAttribute("aria-hidden", "true");
+  }
+  function showBanner(text, ok) {
+    if (!text) return;
+    banner.textContent = text;
+    banner.className = ok === false ? "vl-err" : "vl-ok";
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(function () { banner.className = ""; }, ok === false ? 9000 : 5000);
+  }
+  // Wrap an async action (fetch etc.): overlay while it runs, banner when it ends.
+  async function run(text, fn, opts) {
+    opts = opts || {};
+    show(text);
+    try {
+      var result = await fn();
+      if (!opts.keepOpen) hide();
+      if (opts.success) showBanner(opts.success, true);
+      return result;
+    } catch (e) {
+      hide();
+      showBanner((opts.failure ? opts.failure + " " : "") + ((e && e.message) || "Something went wrong. Please try again."), false);
+      throw e;
+    }
+  }
+
+  function inferMessage(form, submitter) {
+    var explicit = (submitter && submitter.getAttribute && submitter.getAttribute("data-loading")) ||
+                   form.getAttribute("data-loading");
+    if (explicit) return explicit;
+    var a = ((submitter && submitter.getAttribute && submitter.getAttribute("formaction")) ||
+             form.getAttribute("action") || window.location.pathname || "").toLowerCase();
+    if (/\/candidate\/documents\/[^/]+\/upload/.test(a)) return "Uploading Document...";
+    if (/\/candidate\/documents\/[^/]+\/submit/.test(a)) return "Submitting Documents...";
+    if (/evaluation/.test(a)) return "Evaluating Interview & Generating Report...";
+    if (/send-slots|resend/.test(a)) return "Processing Your Request...";
+    if (/scheduling|\/interview\/launch|select-set/.test(a)) return "Processing Schedule...";
+    return "Processing Your Request...";
+  }
+
+  function setBusy(form, busy) {
+    var buttons = form.querySelectorAll('button:not([type="button"]):not([type="reset"]), input[type="submit"]');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].disabled = busy;
+      buttons[i].classList.toggle("vl-busy", busy);
+    }
+  }
+
+  // Bubble phase on document: runs after each page's own submit handlers, so client-side validation that
+  // calls preventDefault() (or a cancelled confirm()) never shows the overlay.
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (!form || form.tagName !== "FORM") return;
+    if ((form.getAttribute("method") || "get").toLowerCase() !== "post") return;
+    if (form.hasAttribute("data-no-loading")) return;
+    if (form.dataset.vlBusy === "1") { e.preventDefault(); return; }  // duplicate click while processing
+    if (e.defaultPrevented) return;
+    form.dataset.vlBusy = "1";
+    show(inferMessage(form, e.submitter));
+    // Disable after the browser has captured the form data, so the clicked button's name/value is still sent.
+    setTimeout(function () { setBusy(form, true); }, 0);
+  });
+
+  // Back/forward cache: never restore a page stuck behind the overlay with disabled buttons.
+  window.addEventListener("pageshow", function (ev) {
+    if (!ev.persisted) return;
+    hide();
+    var forms = document.querySelectorAll('form[data-vl-busy="1"]');
+    for (var i = 0; i < forms.length; i++) { forms[i].dataset.vlBusy = ""; setBusy(forms[i], false); }
+  });
+
+  window.VtabLoading = { show: show, hide: hide, banner: showBanner, run: run };
+})();
+</script>

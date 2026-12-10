@@ -15,6 +15,9 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.agents.communication import dispatch_outbox, enqueue_email, safe_name
 from app.agents.p4_common import authorized_admins, link
+from app.agents.policy_acceptance import (
+    POLICY_ACCEPTED, POLICY_DECLINED, POLICY_PENDING, policy_attachments, policy_list_text,
+)
 from app.context import AppContext
 from app.db.models import Application, Candidate, EmailOutbox, JobOpening, utcnow
 from app.services.approvals import sign_p4_token, verify_p4_token
@@ -46,6 +49,9 @@ JOINING_STATUSES: tuple[str, ...] = (
 ONBOARDING_STATUSES: tuple[str, ...] = (
     "Selected",
     "Documents Pending",
+    "Policy Accepted",
+    "Not Interested",
+    "Awaiting Policy Acceptance",
     "Documents Submitted",
     "Onboarding Details",
     "Onboarded",
@@ -57,7 +63,10 @@ ONBOARDING_STATUSES: tuple[str, ...] = (
 
 STATUS_NEXT_STEPS: dict[str, str] = {
     "Selected": "Congratulations on being selected! Please check your email for the document verification link.",
-    "Documents Pending": "Please upload and submit all required verification documents through your secure Candidate Document Portal.",
+    "Documents Pending": "Please upload and submit all required verification documents through your secure Candidate Document Portal, and reply to the Document Verification email to accept the company policy.",
+    "Policy Accepted": "Thank you for accepting the company policy. Please upload and submit your verification documents through your secure Candidate Document Portal.",
+    "Not Interested": "You told us you are not interested in continuing. Your onboarding for this role has been closed.",
+    "Awaiting Policy Acceptance": "Your documents are verified. Please reply \"YES, I AM INTERESTED\" to the Document Verification email to accept the company policy and complete your onboarding.",
     "Documents Submitted": "Thank you for submitting your documents. Our recruiter is currently reviewing and verifying them.",
     "Onboarding Details": "Your documents have been verified! Our HR team is finalizing your onboarding schedule and joining details.",
     "Onboarded": "Congratulations! You are officially onboarded. Our team will share joining instructions shortly.",
@@ -125,6 +134,13 @@ def _base_vars(s: Session, ctx: AppContext, app: Application) -> dict[str, str]:
         "portal_url": candidate_portal_url(ctx, app),
         "upload_url": candidate_documents_url(ctx, app),
     }
+
+
+def _ensure_not_declined(wf: dict[str, Any]) -> None:
+    """Spec 3: a candidate who replied NOT INTERESTED is locked out of every further onboarding step."""
+    if wf.get("policy_status") == POLICY_DECLINED or wf.get("onboarding_locked"):
+        raise ValueError("The candidate declined the company policy (Not Interested). "
+                         "Document verification and onboarding are closed for this application.")
 
 
 def _dispatch_best_effort(ctx: AppContext, outbox_id: str | None = None) -> None:
@@ -219,6 +235,14 @@ def select_candidate(
     vars_ = _base_vars(s, ctx, app)
     vars_["note"] = note.strip()
     vars_["doc_deadline"] = doc_deadline
+    # Spec 3: the company policy documents travel with the Document Verification email.
+    policy_atts = policy_attachments(ctx)
+    vars_["policy_list"] = policy_list_text(policy_atts)
+    if not policy_atts:
+        import logging
+        logging.getLogger("onboarding").warning(
+            "No company policy documents configured (POLICY_DOCUMENTS / %s) - document verification email for %s "
+            "is sent without policy attachments", ctx.settings.policy_documents_dir, app.id)
 
     to_addr = (app.reply_to_addr or vars_["candidate_email"]).strip().lower()
     sel_row: EmailOutbox | None = None
@@ -231,6 +255,7 @@ def select_candidate(
         doc_row = enqueue_email(
             s, ctx, template_key="candidate_doc_verification", to_addr=to_addr, variables=vars_,
             idempotency_key=f"cand-doc-req:{app.id}", category="CANDIDATE_ONBOARDING", application=app,
+            attachments=policy_atts or None,
         )
 
     _append_history(wf, "Selected", actor, note.strip() or "Candidate approved by Recruiter", sel_row.id if sel_row else None)
@@ -242,6 +267,10 @@ def select_candidate(
         "selection_outbox_id": sel_row.id if sel_row else None,
         "doc_req_outbox_id": doc_row.id if doc_row else None,
         "doc_deadline": doc_deadline,
+        "policy_status": POLICY_PENDING,
+        "policy_requested_at": now_iso,
+        "policy_request_message_id": doc_row.rfc822_message_id if doc_row else None,
+        "policy_documents": [a["filename"] for a in policy_atts],
         "documents": wf.get("documents") or {},
     })
     _save_workflow_state(s, app, wf)
@@ -342,6 +371,7 @@ def upload_candidate_document(
     wf = get_workflow_state(app)
     if not wf.get("selected_at") or wf.get("rejected_at"):
         raise ValueError("Document upload is only available for selected candidates.")
+    _ensure_not_declined(wf)
     if wf.get("documents_verified"):
         raise ValueError("Documents have already been verified.")
 
@@ -379,6 +409,7 @@ def submit_candidate_documents(s: Session, ctx: AppContext, app_id: str) -> dict
     wf = get_workflow_state(app)
     if not wf.get("selected_at") or wf.get("rejected_at"):
         raise ValueError("Document submission is only available for selected candidates.")
+    _ensure_not_declined(wf)
     docs = dict(wf.get("documents") or {})
     missing = [DOC_LABELS[k] for k in REQUIRED_DOC_KEYS if not docs.get(k) or docs[k].get("status") == "CORRECTION_REQUIRED"]
     if missing:
@@ -438,6 +469,7 @@ def verify_candidate_documents(
     if app is None:
         raise ValueError("Application not found.")
     wf = get_workflow_state(app)
+    _ensure_not_declined(wf)
     if not wf.get("documents_submitted"):
         raise ValueError("Candidate has not submitted documents yet.")
 
@@ -460,7 +492,7 @@ def verify_candidate_documents(
             wf["documents_verified_by"] = actor
             _save_workflow_state(s, app, wf)
             record_event(s, "DOCUMENTS_APPROVED", application_id=app.id, actor=actor, payload={"note": note[:300]})
-            return approve_and_send_onboarding(s, ctx, app.id, default_onboarding_form(s, ctx, app), actor=actor)
+            return complete_onboarding_if_ready(s, ctx, app, actor=actor)
         _save_workflow_state(s, app, wf)
         record_event(s, "DOCUMENT_APPROVED", application_id=app.id, actor=actor, payload={"doc_key": doc_key})
         return {"status": wf.get("status", "Documents Submitted"), "outbox_id": None}
@@ -474,7 +506,7 @@ def verify_candidate_documents(
         wf["documents_verified_by"] = actor
         _save_workflow_state(s, app, wf)
         record_event(s, "DOCUMENTS_APPROVED", application_id=app.id, actor=actor, payload={"note": note[:300]})
-        return approve_and_send_onboarding(s, ctx, app.id, default_onboarding_form(s, ctx, app), actor=actor)
+        return complete_onboarding_if_ready(s, ctx, app, actor=actor)
 
     if act == "REQUEST_CORRECTION":
         targets = [k for k in (correction_docs or []) if k in DOC_LABELS]
@@ -571,6 +603,41 @@ def default_onboarding_form(s: Session, ctx: AppContext, app: Application) -> di
     return defaults
 
 
+STATUS_AWAITING_POLICY = "Awaiting Policy Acceptance"
+
+
+def policy_gate_open(ctx: AppContext, wf: dict[str, Any]) -> bool:
+    """True when final onboarding may proceed as far as the company policy is concerned."""
+    if wf.get("policy_status") == POLICY_DECLINED:
+        return False
+    if not ctx.settings.require_policy_acceptance or not wf.get("policy_status"):
+        return True  # policy not required, or a selection made before the policy workflow existed
+    return wf.get("policy_status") == POLICY_ACCEPTED
+
+
+def complete_onboarding_if_ready(s: Session, ctx: AppContext, app: Application, *, actor: str) -> dict[str, Any]:
+    """Automated onboarding after document verification, held until the candidate accepts the company policy.
+
+    Called when the last document is verified and again when the candidate replies YES, I AM INTERESTED,
+    so whichever happens last completes onboarding.
+    """
+    wf = get_workflow_state(app)
+    if wf.get("onboarded_at") or not wf.get("documents_verified"):
+        return {"status": wf.get("status") or "", "outbox_id": None, "onboarded": bool(wf.get("onboarded_at"))}
+    _ensure_not_declined(wf)
+    if not policy_gate_open(ctx, wf):
+        if wf.get("status") != STATUS_AWAITING_POLICY:
+            wf["status"] = STATUS_AWAITING_POLICY
+            _append_history(wf, STATUS_AWAITING_POLICY, actor,
+                            "Documents verified - onboarding completes automatically once the candidate accepts "
+                            "the company policy")
+            _save_workflow_state(s, app, wf)
+            record_event(s, "ONBOARDING_AWAITING_POLICY", application_id=app.id, actor=actor,
+                         payload={"policy_status": wf.get("policy_status")})
+        return {"status": STATUS_AWAITING_POLICY, "outbox_id": None, "awaiting_policy": True}
+    return approve_and_send_onboarding(s, ctx, app.id, default_onboarding_form(s, ctx, app), actor=actor)
+
+
 def approve_and_send_onboarding(
     s: Session,
     ctx: AppContext,
@@ -588,6 +655,14 @@ def approve_and_send_onboarding(
         raise ValueError("Documents must be verified before approving onboarding.")
     if wf.get("onboarded_at"):
         return {"status": wf.get("status", "Onboarded"), "already_onboarded": True, "outbox_id": wf.get("onboarded_outbox_id")}
+    _ensure_not_declined(wf)
+    # Spec 3 gating: no final onboarding without the candidate's policy acceptance. Selections made before the
+    # policy workflow existed carry no policy_status and are not blocked.
+    if not policy_gate_open(ctx, wf):
+        raise ValueError(
+            "The candidate has not accepted the company policy yet. Onboarding can be approved only after they "
+            "reply \"YES, I AM INTERESTED\" (or a recruiter records their acceptance on this page)."
+        )
 
     required = ("role_designation", "joining_date", "work_location", "reporting_manager", "onboarding_instructions", "hr_contact_email")
     missing = [k for k in required if not (form_data.get(k) or "").strip()]
@@ -679,6 +754,7 @@ def update_joining_status(
     vars_["status"] = new_status
     vars_["next_steps"] = STATUS_NEXT_STEPS.get(new_status, "Please check your candidate portal for updates.")
     vars_["note"] = note.strip()
+    vars_["note_line"] = f"Note from HR   : {note.strip()}" if note.strip() else ""
 
     step_num = len(wf.get("history") or []) + 1
     now_iso = utcnow().strftime("%Y-%m-%d %H:%M UTC")
@@ -801,6 +877,7 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
                     "recruiter_status_notification",
                     "candidate_officially_onboarded",
                     "candidate_onboarding_status",
+                    "recruiter_policy_notice",
                     "p4_onboarding_invitation",
                     "p4_onboarding_reminder",
                 )),
@@ -817,6 +894,19 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
         "documents_submitted": bool(wf.get("documents_submitted")),
         "documents_verified": bool(wf.get("documents_verified")),
         "onboarded": bool(wf.get("onboarded_at")),
+        "policy": {
+            "status": wf.get("policy_status") or "",
+            "required": bool(wf.get("policy_status")) and ctx.settings.require_policy_acceptance,
+            "accepted": wf.get("policy_status") == POLICY_ACCEPTED,
+            "declined": wf.get("policy_status") == POLICY_DECLINED,
+            "pending": wf.get("policy_status") == POLICY_PENDING,
+            "requested_at": wf.get("policy_requested_at") or "",
+            "decided_at": wf.get("policy_accepted_at") or wf.get("policy_declined_at") or "",
+            "decided_by": wf.get("policy_decided_by") or "",
+            "source": wf.get("policy_decision_source") or "",
+            "documents": list(wf.get("policy_documents") or []),
+        },
+        "not_interested": wf.get("policy_status") == POLICY_DECLINED,
         "doc_deadline": wf.get("doc_deadline") or "",
         "documents": doc_items,
         "form": default_onboarding_form(s, ctx, app),

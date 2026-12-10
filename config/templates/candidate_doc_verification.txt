@@ -1,23 +1,40 @@
-version: v1
+version: v2
 subject: Congratulations! You Have Been Selected - Document Verification Required
+optional: policy_list
 ---
 Dear {candidate_name},
 
-Congratulations on being selected for the {job_title} ({designation}) position at {company_name} (Application ID: {application_ref})!
+Congratulations on being selected for the {job_title} ({designation}) position at {company_name}. You are receiving this email because we now need two things from you before your onboarding can continue: your acceptance of our company policy, and your verification documents.
 
-To proceed with your onboarding, please upload and submit your verification documents through our secure Candidate Document Portal by {doc_deadline}.
+Step 1 - Review and accept our company policy
 
-Required Documents:
-- Aadhaar Card
-- 10th / 12th Marksheet
-- Degree / Graduation Certificate
+Our company policy document(s) are attached to this email:
+{policy_list}
 
-Secure Document Upload Link:
+Please read them, then reply to this email with exactly one of these lines:
+
+  YES, I AM INTERESTED
+  NO, I AM NOT INTERESTED
+
+We can only complete your onboarding after you reply "YES, I AM INTERESTED". If you reply "NO, I AM NOT INTERESTED", we will close your onboarding for this role and will not contact you about it again.
+
+Step 2 - Upload your verification documents by {doc_deadline}
+
+Required documents:
+  - Aadhaar Card
+  - 10th / 12th Marksheet
+  - Degree / Graduation Certificate
+
+Secure document upload link:
 {upload_url}
 
-Supported formats: PDF, JPG, PNG (max 10 MB per file).
+Supported formats: PDF, JPG or PNG, up to 10 MB per file.
 
-For any questions, please contact HR at {hr_contact_email}.
+Candidate      : {candidate_name}
+Applied Role   : {job_title}
+Application ID : {application_ref}
+
+If you have any questions, reply to this email or contact HR at {hr_contact_email}.
 
 Warm regards,
 {company_name} HR & Onboarding Team
