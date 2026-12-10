@@ -8,9 +8,6 @@ Your onboarding status for {job_title} at {company_name} (Application ID: {appli
 Current Status : {status}
 Next Steps     : {next_steps}
 
-View your live onboarding status anytime at:
-{portal_url}
-
 For any questions, contact HR/Admin at {hr_contact_email}.
 
 Best regards,

@@ -16,9 +16,6 @@ Confirmed Onboarding Summary:
 Important Onboarding Instructions:
 {onboarding_instructions}
 
-Track your joining status anytime at:
-{portal_url}
-
 HR Contact: {hr_contact_email}
 
 Warm regards,

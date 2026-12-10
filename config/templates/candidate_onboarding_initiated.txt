@@ -22,7 +22,6 @@ Please keep scanned copies of the following documents ready for verification:
 4. Next Steps & Joining Formalities
 - Submit your verification documents by replying to this email or through the instructions shared by HR.
 - Our team will verify your documents and confirm your joining schedule.
-- Track your live progress anytime here: {portal_url}
 
 5. HR / Admin Contact Information
 - Email: {hr_contact_email}

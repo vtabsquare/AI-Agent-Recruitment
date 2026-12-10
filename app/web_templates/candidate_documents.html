@@ -38,7 +38,6 @@
           <div style="font-size:16px; font-weight:700;">{{ candidate_name }}</div>
           <div style="font-size:13px; color:#64748b;">{{ job_title }} &middot; Application <code>{{ app_id }}</code>{% if doc_deadline %} &middot; Deadline: <strong>{{ doc_deadline }}</strong>{% endif %}</div>
         </div>
-        <a class="btn btn-sec" href="{{ portal_url }}">View Status Portal</a>
       </div>
 
       {% if error_msg %}<div class="alert alert-err">{{ error_msg }}</div>{% endif %}

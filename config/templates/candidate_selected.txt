@@ -9,9 +9,6 @@ Your interview performance and skills stood out to our hiring team, and we are e
 
 Our HR team will initiate your formal onboarding process shortly and send you the onboarding details and document verification checklist.
 
-You can track your live onboarding status anytime at:
-{portal_url}
-
 For any questions, please reach out to {hr_contact_email}.
 
 Warm regards,
