@@ -684,9 +684,31 @@ def create_app(
     def root_head() -> Response:
         return Response(status_code=200)
 
+    _STATIC_DIR = Path(__file__).resolve().parent / "static"
+
     @app.api_route("/favicon.ico", methods=["GET", "HEAD"])
     def favicon() -> Response:
+        p = _STATIC_DIR / "favicon.ico"
+        if p.exists():
+            return Response(content=p.read_bytes(), media_type="image/x-icon",
+                            headers={"Cache-Control": "public, max-age=86400"})
         return Response(status_code=204)
+
+    @app.api_route("/favicon.svg", methods=["GET", "HEAD"])
+    def favicon_svg() -> Response:
+        p = _STATIC_DIR / "favicon.svg"
+        if p.exists():
+            return Response(content=p.read_bytes(), media_type="image/svg+xml",
+                            headers={"Cache-Control": "public, max-age=86400"})
+        return Response(status_code=404)
+
+    @app.api_route("/favicon.png", methods=["GET", "HEAD"])
+    def favicon_png() -> Response:
+        p = _STATIC_DIR / "favicon.png"
+        if p.exists():
+            return Response(content=p.read_bytes(), media_type="image/png",
+                            headers={"Cache-Control": "public, max-age=86400"})
+        return Response(status_code=404)
 
     @app.post("/emails/poll")
     def poll_emails_now() -> RedirectResponse:
@@ -3674,7 +3696,7 @@ def _expired_scheduling_page(*, candidate_name: str = "", job_title: str = "",
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Interview Scheduling Link Expired</title></head>
+<title>VTAB Square Recruitment</title><link rel="icon" type="image/svg+xml" href="/favicon.svg" /><link rel="shortcut icon" href="/favicon.ico" /></head>
 <body style="margin:0;padding:40px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f7fb;color:#182230;">
   <div style="max-width:580px;margin:0 auto;background:#fff;border:1px solid #dce3ec;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,0.05);">
     <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#2563eb;font-weight:700;margin-bottom:8px;">VTAB Square Recruitment</div>
@@ -3697,7 +3719,7 @@ def _candidate_status_page(*, ok: bool, title: str, message: str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title)}</title></head>
+<title>VTAB Square Recruitment</title><link rel="icon" type="image/svg+xml" href="/favicon.svg" /><link rel="shortcut icon" href="/favicon.ico" /></head>
 <body style="margin:0;padding:40px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f7fb;color:#182230;">
   <div style="max-width:540px;margin:0 auto;background:#fff;border:1px solid #dce3ec;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,0.05);">
     <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#2563eb;font-weight:700;margin-bottom:8px;">VTAB Square Recruitment</div>
@@ -3722,7 +3744,9 @@ def _approval_html_page(*, ok: bool, title: str, message: str, app_id: str = "")
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{html.escape(title)}</title>
+  <title>VTAB Square Recruitment</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="shortcut icon" href="/favicon.ico" />
 </head>
 <body style="margin:0;padding:40px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f7fb;color:#182230;">
   <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #dce3ec;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,0.05);">

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="vtabBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="vtabAccent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#vtabBg)"/>
+  <rect x="4" y="4" width="56" height="56" rx="12" fill="none" stroke="#3b82f6" stroke-opacity="0.35" stroke-width="1.5"/>
+  <path d="M16 19 L27.5 46 L32 46 L44 19 L37.2 19 L29.75 37.5 L22.8 19 Z" fill="#ffffff"/>
+  <rect x="41" y="17" width="9" height="9" rx="2.5" fill="url(#vtabAccent)"/>
+</svg>

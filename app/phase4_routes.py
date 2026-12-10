@@ -48,7 +48,7 @@ def _detail_fields(ctx: AppContext, prefill: dict | None = None) -> str:
 
 def _page(title: str, body: str, ok: bool = True, status: int = 200) -> HTMLResponse:
     color = "#065f46" if ok else "#991b1b"
-    return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{_e(title)}</title>
+    return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VTAB Square Recruitment</title><link rel="icon" type="image/svg+xml" href="/favicon.svg" /><link rel="shortcut icon" href="/favicon.ico" />
 <meta name="robots" content="noindex"><style>
 body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#f4f7fb;margin:0;padding:28px 16px;color:#182230}}
 .card{{max-width:760px;margin:0 auto;background:#fff;border:1px solid #dce3ec;border-radius:10px;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,.05)}}
