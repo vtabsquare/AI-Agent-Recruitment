@@ -254,9 +254,6 @@
     try { jitsiApi && jitsiApi.dispose(); } catch (e) {}
     $("jitsi").innerHTML = `<div class="ph"><b>Meeting room closed</b><span>This interview has ended.</span></div>`;
     stopRecording(true);
-    if (state.completion_url) {
-      setTimeout(() => { window.location.href = state.completion_url; }, 1500);
-    }
   }
 
   // ------------------------------------------------------------- real-time events

@@ -512,14 +512,7 @@ class LiveInterviewService:
             "total_questions": total,
         }
         if role != "recruiter":
-            completion_url = ""
-            if app is not None:
-                try:
-                    from app.agents.onboarding_workflow import candidate_portal_token
-                    completion_url = f"/candidate/status/{app.id}?token={candidate_portal_token(self.ctx, app)}"
-                except Exception:
-                    completion_url = ""
-            base["completion_url"] = completion_url
+            base["completion_url"] = ""
             return base
         base["questions"] = []
         for r in rows:

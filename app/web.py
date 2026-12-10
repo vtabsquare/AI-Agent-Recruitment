@@ -3603,6 +3603,14 @@ def create_app(
                 else:
                     st_cls = ""
                 stages.append({"label": label, "state": st_cls})
+            public_status = "Under Review" if cur == "Manual Review" else cur
+            safe_history = []
+            for item in (onb.get("history") or []):
+                note = str(item.get("note") or "")
+                st_name = "Under Review" if item.get("status") == "Manual Review" else item.get("status")
+                if note.startswith("AI Auto-Pilot:"):
+                    note = "Interview completed and currently under recruiter review."
+                safe_history.append({**item, "status": st_name, "note": note})
             return templates.TemplateResponse(
                 request,
                 "candidate_status.html",
@@ -3611,11 +3619,11 @@ def create_app(
                     "app_id": a.id,
                     "candidate_name": (cand.full_name if cand and cand.full_name else a.reply_to_addr) or "Candidate",
                     "job_title": job.title if job else (a.job_id or "Open Role"),
-                    "current_status": cur,
+                    "current_status": public_status,
                     "next_steps": STATUS_NEXT_STEPS.get(cur, onb.get("next_steps", "")),
                     "upload_url": onb.get("upload_url", ""),
                     "stages": stages,
-                    "history": onb["history"],
+                    "history": safe_history,
                 },
             )
 
