@@ -3,9 +3,11 @@ subject: We received your application{job_suffix} - {company_name}
 ---
 Dear {candidate_name},
 
-Thank you for your interest in {company_name}. We have received your application{job_suffix} and it is now being reviewed.
+Thank you for your interest in {company_name}. We have received your application{job_suffix}, and our recruitment team is now reviewing your profile.
 
-Your application reference is {application_ref}. Please keep this reference in any further correspondence.
+Application ID : {application_ref}
 
-Kind regards,
+Please keep this Application ID for any future correspondence.
+
+Best regards,
 {company_name} Recruitment Team

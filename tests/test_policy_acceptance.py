@@ -100,6 +100,22 @@ def test_plain_text_html_has_no_cards_and_clickable_links():
         assert clutter not in out
 
 
+def test_universal_html_formats_headings_labels_dividers_and_links():
+    sample = (
+        "1. CANDIDATE INFORMATION\n"
+        "- Application ID : APP-123\n"
+        "Join link : https://meet.example/room1\n"
+        "--\n"
+        "Reference details\n"
+    )
+    out = plain_text_to_html(sample)
+    assert '<strong style="color:#0f172a;font-size:15px;">1. CANDIDATE INFORMATION</strong>' in out
+    assert '<strong style="color:#334155;">Application ID : </strong>APP-123' in out
+    assert '<strong style="color:#334155;">Join link : </strong><a href="https://meet.example/room1"' in out
+    assert "<hr " in out
+    assert '<strong style="color:#0f172a;font-size:15px;">Reference details</strong>' in out
+
+
 # ----------------------------------------------------------------------------- email content
 def test_doc_verification_email_is_plain_text_with_policy_attached(h):
     app, c = _selected(h)

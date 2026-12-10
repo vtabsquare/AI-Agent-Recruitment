@@ -3,10 +3,16 @@ subject: Documents Submitted for Verification - {candidate_name} ({job_title}) [
 ---
 Dear Recruiter,
 
-Candidate {candidate_name} ({candidate_email}) has submitted their verification documents ({doc_count} file(s)) for the {job_title} position (Application ID: {application_ref}).
+Candidate {candidate_name} has submitted their verification documents for review.
 
-Please review and verify the submitted documents in the Recruitment Dashboard:
-{dashboard_url}
+Candidate Details:
+- Candidate Name   : {candidate_name}
+- Candidate Email  : {candidate_email}
+- Applied Job Role : {job_title}
+- Application ID   : {application_ref}
+- Submitted Files  : {doc_count} file(s)
+
+Review & Verify Documents: {dashboard_url}
 
 Regards,
 {company_name} Recruitment System

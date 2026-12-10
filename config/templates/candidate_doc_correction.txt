@@ -10,10 +10,9 @@ During verification of your submitted documents for {job_title} (Application ID:
 Reason / Instructions:
 {correction_reason}
 
-Please re-upload the corrected document(s) and resubmit using your secure Document Upload Portal:
-{upload_url}
+Document Upload Portal: {upload_url}
 
 For any questions, contact HR at {hr_contact_email}.
 
-Regards,
+Warm regards,
 {company_name} HR & Onboarding Team
