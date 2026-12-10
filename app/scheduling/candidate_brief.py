@@ -40,13 +40,13 @@ _MIME = {"pdf": "application/pdf", "doc": "application/msword",
 
 
 class CandidateSummary(BaseModel):
-    summary: str = Field(default="", max_length=1200)
+    summary: str = Field(default="", max_length=2500)
 
 
 class CandidateStory(BaseModel):
     """Gemini output for the story-based recruiter summary (prompt ``candidate_story_v1``)."""
     headline: str = Field(default="", max_length=240)
-    story: str = Field(default="", max_length=1200)
+    story: str = Field(default="", max_length=2500)
     technical_skills: list[str] = Field(default_factory=list)
     experience_highlights: list[str] = Field(default_factory=list)
     key_projects: list[str] = Field(default_factory=list)
@@ -304,10 +304,10 @@ def _story_parts(name: str, role: str, prof: dict, role_terms: list[str] | None 
             core = ordered[:6]
             sents.append("The core technical stack is " + (", ".join(core[:-1]) + f" and {core[-1]}"
                                                             if len(core) > 1 else core[0]) + ".")
-        for i, j in enumerate(jobs[:2]):
+        for i, j in enumerate(jobs[:3]):
             where = j["company"] or j["title"]
             if j["points"]:
-                did = " and ".join(_lower_first(p) for p in j["points"][:2])
+                did = " and ".join(_lower_first(p) for p in j["points"][:3])
                 lead = f"At {where}" if i == 0 else f"Earlier, as {j['title'] or 'a team member'} at {where}"
                 when = f" ({j['period']})" if j["period"] else ""
                 sents.append(f"{lead}{when}, {first} {did}.")
@@ -316,8 +316,12 @@ def _story_parts(name: str, role: str, prof: dict, role_terms: list[str] | None 
                     " at ".join(x for x in [jj["title"], jj["company"]] if x) for jj in jobs[:3]) + ".")
                 break
         if projects:
-            names = [p["name"] + (f" ({', '.join(p['tech'][:3])})" if p["tech"] else "") for p in projects[:2]]
-            sents.append("Key projects include " + " and ".join(names) + ".")
+            proj_descs = []
+            for p in projects[:3]:
+                desc_part = f" where {first} {_lower_first(p['desc'][0])}" if p.get("desc") else ""
+                tech_part = f" using {', '.join(p['tech'][:4])}" if p.get("tech") else ""
+                proj_descs.append(f"{p['name']}{tech_part}{desc_part}")
+            sents.append("Notable projects include " + "; ".join(proj_descs) + ".")
         story = " ".join(sents)
 
     # ---- priority sections
@@ -353,9 +357,9 @@ def _story_parts(name: str, role: str, prof: dict, role_terms: list[str] | None 
                      + f"; check depth on the core skills of the {role} role in the interview.")
     else:
         relevance = f"Limited detail in the resume; verify hands-on experience for the {role} role in the interview."
-    if story and relevance and (rel or jobs) and len(story) < 700:
-        story = story.rstrip() + " " + (f"For the {role} role, the most relevant experience is with "
-                                        f"{', '.join(rel[:4])}." if rel else "")
+    if story and relevance and (rel or jobs) and len(story) < 1800:
+        story = story.rstrip() + " " + (f"For the {role} role, the most relevant practical experience includes "
+                                        f"{', '.join(rel[:6])}." if rel else "")
         story = story.strip()
     return {"headline": headline, "story": story, "technical_skills": ordered[:8],
             "experience_highlights": exp_hl, "key_projects": proj_hl, "problem_solving": problem,

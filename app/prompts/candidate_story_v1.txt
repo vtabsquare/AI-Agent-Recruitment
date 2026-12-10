@@ -24,8 +24,7 @@ Writing rules:
 
 Fields:
 - "headline": one line, at most 20 words: experience + current role + core stack.
-- "story": 3 to 5 sentences, at most 110 words, covering background, previous work, important projects,
-  technologies used, major responsibilities/achievements and practical experience relevant to the role.
+- "story": a descriptive, easy-to-understand 2-to-3 paragraph narrative (6 to 10 sentences, 160 to 260 words) written in simple, natural, plain English. Clearly explain: (1) the candidate's professional background, total experience, and core technical stack, (2) their previous work experience, day-to-day responsibilities, and major achievements, (3) the important projects they handled, tools/technologies used, and concrete technical problems they solved, and (4) how their practical experience directly fits the applied role.
 - "technical_skills": up to 8 core technologies, most important first.
 - "experience_highlights": up to 3 short bullets (role, company, tenure, practical impact).
 - "key_projects": up to 3 short bullets (project, technologies, what was delivered / outcome).
