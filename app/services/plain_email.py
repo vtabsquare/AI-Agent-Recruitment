@@ -12,7 +12,22 @@ import re
 _URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
 
 
+_POLICY_BTN_RE = re.compile(
+    r"^(Yes, I Am Interested|Not Interested):\s*(https?://[^\s<>\"')\]]+)\s*$",
+    re.MULTILINE,
+)
+
+
 def _linkify(escaped_line: str) -> str:
+    def btn_repl(m: re.Match) -> str:
+        label, url = m.group(1), m.group(2)
+        bg = "#16a34a" if label.startswith("Yes") else "#dc2626"
+        return (
+            f'<a href="{url}" style="display:inline-block;background:{bg};color:#ffffff;'
+            f'text-decoration:none;font-weight:700;padding:10px 18px;border-radius:6px;'
+            f'margin:4px 8px 4px 0;">{label}</a>'
+        )
+
     def repl(m: re.Match) -> str:
         url = m.group(0)
         trail = ""
@@ -24,7 +39,12 @@ def _linkify(escaped_line: str) -> str:
             f'word-break:break-word;display:inline-block;margin:2px 0;">{url}</a>{trail}'
         )
 
-    return _URL_RE.sub(repl, escaped_line)
+    out = _POLICY_BTN_RE.sub(btn_repl, escaped_line)
+    # Only linkify bare URLs not already inside href="..."
+    parts = re.split(r'(<a\b[^>]*>.*?</a>)', out, flags=re.DOTALL)
+    for i in range(0, len(parts), 2):
+        parts[i] = _URL_RE.sub(repl, parts[i])
+    return "".join(parts)
 
 
 def plain_text_to_html(text: str) -> str:

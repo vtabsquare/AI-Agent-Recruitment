@@ -3594,6 +3594,53 @@ def create_app(
         return RedirectResponse(url=f"/dashboard/{app_id}?err={quote_plus('This email cannot be retried.')}",
                                 status_code=303)
 
+    @app.get("/candidate/policy/respond", response_class=HTMLResponse)
+    def candidate_policy_respond(background_tasks: BackgroundTasks, token: str = ""):
+        from app.agents.onboarding_workflow import _dispatch_best_effort, candidate_documents_url
+        from app.agents.policy_acceptance import (
+            ACCEPT, apply_policy_decision, verify_policy_decision_token,
+        )
+        parsed = verify_policy_decision_token(ctx, token)
+        if not parsed:
+            return HTMLResponse(
+                _candidate_status_page(
+                    ok=False,
+                    title="Invalid or Expired Link",
+                    message="This policy response link is invalid or has expired. Please reply directly to the email or contact HR.",
+                ),
+                status_code=403,
+            )
+        app_id, decision = parsed
+        with ctx.db.session() as s:
+            app_obj = s.get(Application, app_id)
+            if not app_obj:
+                return HTMLResponse(_candidate_status_page(ok=False, title="Not Found", message="Application not found."), status_code=404)
+            res = apply_policy_decision(
+                s, ctx, app_obj, decision,
+                actor=app_obj.reply_to_addr or "candidate",
+                source="WEB_BUTTON",
+            )
+            upload_url = candidate_documents_url(ctx, app_obj)
+        oids = res.get("outbox_ids") or []
+        if oids:
+            background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
+        elif decision != ACCEPT:
+            background_tasks.add_task(_dispatch_best_effort, ctx, "policy-decline")
+        if decision == ACCEPT:
+            return HTMLResponse(_candidate_status_page(
+                ok=True,
+                title="Policy Accepted",
+                message=(
+                    "Thank you! Your policy acceptance has been recorded and the Document Verification email "
+                    f"has been sent to your inbox. You can also upload your documents directly here: {upload_url}"
+                ),
+            ))
+        return HTMLResponse(_candidate_status_page(
+            ok=True,
+            title="Response Recorded",
+            message="Thank you for letting us know. Your recruitment process has been closed and our HR team has been notified.",
+        ))
+
     @app.get("/candidate/documents/{app_id}", response_class=HTMLResponse)
     def candidate_documents_portal(request: Request, app_id: str, token: str = "", err: str = "", ok: str = ""):
         from app.agents.onboarding_workflow import onboarding_view, verify_candidate_portal_token

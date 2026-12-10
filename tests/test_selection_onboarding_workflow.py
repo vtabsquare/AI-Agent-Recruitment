@@ -50,21 +50,25 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     assert c.post(f"/dashboard/{app.id}/onboarding/verify-documents", data={"action": "APPROVE"}).status_code == 400
     assert c.post(f"/dashboard/{app.id}/onboarding/approve-send", data={"role_designation": "Data Analyst"}).status_code == 400
 
-    # 2. Recruiter clicks Approve Candidate -> Selected + Congratulatory email + Document Verification email
+    # 2. Recruiter clicks Approve Candidate -> Selected + Congratulatory email + Policy Offer email (with Yes / Not Interested)
     r_sel = c.post(f"/dashboard/{app.id}/select", data={"note": "Great interview"}, follow_redirects=False)
     assert r_sel.status_code == 303
     assert len(h.outbox("candidate_selected")) == 1
     assert h.outbox("candidate_selected")[0].subject in {"Congratulations! You Have Been Selected", "Recruitment Process – Kavya Iyer – Data Analyst"}
+    pol_mails = h.outbox("candidate_policy_offer")
+    assert len(pol_mails) == 1
+    assert pol_mails[0].status == "SENT"
+    assert "Yes, I Am Interested:" in pol_mails[0].body_text and "Not Interested:" in pol_mails[0].body_text
+    assert not h.outbox("candidate_doc_verification")
+
+    # 2b. Candidate accepts the company policy -> automatically sends Document Verification email
+    candidate_reply(h, "YES, I AM INTERESTED", template="candidate_policy_offer")
+    with h.ctx.db.session() as s:
+        assert s.get(Application, app.id).profile_snapshot["onboarding_workflow"]["policy_status"] == "Accepted"
     doc_mails = h.outbox("candidate_doc_verification")
     assert len(doc_mails) == 1
     assert doc_mails[0].subject in {"Congratulations! You Have Been Selected - Document Verification Required", "Recruitment Process – Kavya Iyer – Data Analyst"}
     assert doc_mails[0].status == "SENT"
-    assert "YES, I AM INTERESTED" in doc_mails[0].body_text and "NO, I AM NOT INTERESTED" in doc_mails[0].body_text
-
-    # 2b. Candidate accepts the company policy by replying to the Document Verification email
-    candidate_reply(h, "YES, I AM INTERESTED", template="candidate_doc_verification")
-    with h.ctx.db.session() as s:
-        assert s.get(Application, app.id).profile_snapshot["onboarding_workflow"]["policy_status"] == "Accepted"
 
     # Duplicate approve click does not send duplicate emails
     assert c.post(f"/dashboard/{app.id}/select", follow_redirects=False).status_code == 303

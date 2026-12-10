@@ -58,7 +58,7 @@ def _wf(h, app_id):
 
 
 def _reply(h, text, *, sender=CAND):
-    o = h.outbox("candidate_doc_verification", to=CAND)[-1]
+    o = h.outbox("candidate_policy_offer", to=CAND)[-1]
     h.send(sender=sender, sender_name="Kavya Iyer", subject="Re: " + o.subject, body=text,
            in_reply_to=o.rfc822_message_id, references=o.references)
     h.run()
@@ -102,19 +102,37 @@ def test_plain_text_html_has_no_cards_and_clickable_links():
 
 # ----------------------------------------------------------------------------- email content
 def test_doc_verification_email_is_plain_text_with_policy_attached(h):
-    app, _ = _selected(h)
-    doc = h.outbox("candidate_doc_verification", to=CAND)[-1]
-    assert doc.status == "SENT"
-    assert [a["filename"] for a in doc.attachment_paths] == ["Code_of_Conduct.pdf"]
-    body = doc.body_text
-    for needle in ("YES, I AM INTERESTED", "NO, I AM NOT INTERESTED", "Code_of_Conduct.pdf", app.id,
-                   "Aadhaar Card", "Degree / Graduation Certificate", "/candidate/documents/"):
+    app, c = _selected(h)
+    pol = h.outbox("candidate_policy_offer", to=CAND)[-1]
+    assert pol.status == "SENT"
+    assert [a["filename"] for a in pol.attachment_paths] == ["Code_of_Conduct.pdf"]
+    body = pol.body_text
+    for needle in ("Yes, I Am Interested:", "Not Interested:", "/candidate/policy/respond?token=",
+                   "YES, I AM INTERESTED", "NO, I AM NOT INTERESTED", "Code_of_Conduct.pdf", app.id):
         assert needle in body, needle
-    assert "<table" not in doc.body_html and "border-radius" not in doc.body_html
+    assert "Yes, I Am Interested" in pol.body_html and "Not Interested" in pol.body_html
+    assert "<table" not in pol.body_html
     assert _wf(h, app.id)["policy_status"] == "Pending"
+    assert not h.outbox("candidate_doc_verification", to=CAND)
     # every candidate email carries candidate, role and Application ID
     sel = h.outbox("candidate_selected", to=CAND)[-1]
     assert app.id in sel.body_text
+
+    # clicking "Yes, I Am Interested" button automatically sends Document Verification email
+    import re
+    m = re.search(r"Yes, I Am Interested:\s*(https?://\S+)", body)
+    assert m, body
+    accept_path = "/" + m.group(1).split("/", 3)[3]
+    r = c.get(accept_path)
+    assert r.status_code == 200 and "Policy Accepted" in r.text
+    h.run()
+    doc = h.outbox("candidate_doc_verification", to=CAND)[-1]
+    assert doc.status == "SENT"
+    assert "<table" not in doc.body_html and "border-radius" not in doc.body_html
+    for needle in ("Aadhaar Card", "Degree / Graduation Certificate", "/candidate/documents/", app.id):
+        assert needle in doc.body_text, needle
+    assert _wf(h, app.id)["policy_status"] == "Accepted"
+    assert _wf(h, app.id)["status"] == "Documents Pending"
 
 
 # ----------------------------------------------------------------------------- YES
@@ -122,8 +140,10 @@ def test_yes_reply_accepts_policy_once(h):
     app, _ = _selected(h)
     _reply(h, "YES, I AM INTERESTED\n\nRegards,\nKavya")
     wf = _wf(h, app.id)
-    assert wf["policy_status"] == "Accepted" and wf["status"] == "Policy Accepted"
+    assert wf["policy_status"] == "Accepted" and wf["status"] == "Documents Pending"
     assert any(x["status"] == "Policy Accepted" for x in wf["history"])
+    assert any(x["status"] == "Documents Pending" for x in wf["history"])
+    assert len(h.outbox("candidate_doc_verification", to=CAND)) == 1
     assert len(h.events(app.id, "POLICY_ACCEPTED")) == 1
     sent_before = len(h.outbox())
 
@@ -174,6 +194,25 @@ def test_no_reply_stops_onboarding_and_notifies_recruiter(h):
     # a second NO does not notify the recruiter twice
     _reply(h, "no, i am not interested")
     assert len(h.outbox("recruiter_policy_notice", to=ADMIN)) == 1
+
+
+def test_not_interested_button_stops_process_and_notifies_admin(h):
+    import re
+    app, c = _selected(h)
+    pol = h.outbox("candidate_policy_offer", to=CAND)[-1]
+    m = re.search(r"Not Interested:\s*(https?://\S+)", pol.body_text)
+    assert m, pol.body_text
+    decline_path = "/" + m.group(1).split("/", 3)[3]
+    r = c.get(decline_path)
+    assert r.status_code == 200 and "closed" in r.text.lower()
+    h.run()
+    wf = _wf(h, app.id)
+    assert wf["policy_status"] == "Declined" and wf["status"] == "Not Interested"
+    assert not h.outbox("candidate_doc_verification", to=CAND)
+    notice = h.outbox("recruiter_policy_notice", to=ADMIN)
+    assert len(notice) == 1 and notice[0].status == "SENT"
+    with h.ctx.db.session() as s:
+        assert s.get(Application, app.id).state == "WITHDRAWN"
 
 
 # ----------------------------------------------------------------------------- gating

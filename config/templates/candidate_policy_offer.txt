@@ -1,0 +1,28 @@
+version: policy-offer-v1
+subject: Company Policy Review & Acceptance - {job_title} - {company_name}
+optional: policy_list, context_footer
+---
+Dear {candidate_name},
+
+Congratulations on being selected for the {job_title} position at {company_name}.
+
+Before we proceed to document verification, please review the attached company policy document(s):
+{policy_list}
+
+Please confirm your acceptance using one of the options below:
+
+Yes, I Am Interested: {policy_accept_url}
+Not Interested: {policy_decline_url}
+
+You may also reply directly to this email with either:
+  - YES, I AM INTERESTED
+  - NO, I AM NOT INTERESTED
+
+Once you select "Yes, I Am Interested", the Document Verification upload email will be sent to you automatically.
+If you select "Not Interested", your application process will be closed.
+
+For any questions, please reach out to {hr_contact_email}.
+
+Warm regards,
+{company_name} Recruitment Team
+{context_footer}

@@ -131,7 +131,7 @@ def test_score_above_70_auto_selects_and_sends_selected_email(make_harness):
     wf = _wf(h, app.id)
     assert wf["ai_evaluation"]["overall_pct"] > 70.0
     assert wf["ai_evaluation"]["route"] == "AI_SELECTED"
-    assert wf["status"] in ("Selected", "Documents Pending") and wf.get("selected_at")
+    assert wf["status"] in ("Selected", "Awaiting Policy Acceptance", "Documents Pending") and wf.get("selected_at")
     assert len(h.outbox("candidate_selected")) == 1
     assert not h.outbox("candidate_rejected")
 
@@ -227,8 +227,8 @@ def test_manual_evaluation_override_and_approval_starts_document_verification(h)
     wf = _wf(h, app.id)
     me = wf["manual_evaluation"]
     assert me["performance_category"] == "Good" and me["recommendation_override"] == "Hold" and me["overridden"]
-    assert me["final_decision"] == "Approved / Selected" and wf["selected_at"] and wf["status"] == "Documents Pending"
-    assert h.outbox("candidate_selected", to=CAND) and h.outbox("candidate_doc_verification", to=CAND)
+    assert me["final_decision"] == "Approved / Selected" and wf["selected_at"] and wf["status"] == "Awaiting Policy Acceptance"
+    assert h.outbox("candidate_selected", to=CAND) and h.outbox("candidate_policy_offer", to=CAND)
     with h.ctx.db.session() as s:
         rep = s.scalar(select(InterviewReport).where(InterviewReport.interview_session_id == sid))
         assert rep.recruiter_review["performance_category"] == "Good"

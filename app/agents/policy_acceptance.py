@@ -18,8 +18,13 @@ Safeguards
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import mimetypes
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +103,35 @@ def policy_list_text(attachments: list[dict[str, str]]) -> str:
     if not attachments:
         return "  - (our HR team will share the policy documents with you separately)"
     return "\n".join(f"  - {a['filename']}" for a in attachments)
+
+
+def policy_decision_token(ctx: AppContext, app: Application, decision: str, *, ttl_hours: int = 168) -> str:
+    payload = json.dumps({"app": app.id, "dec": decision, "exp": int(time.time()) + ttl_hours * 3600},
+                         separators=(",", ":")).encode()
+    b64 = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    sig = hmac.new(ctx.settings.approval_secret.encode(), b64.encode(), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def verify_policy_decision_token(ctx: AppContext, token: str) -> tuple[str, str] | None:
+    if not token or "." not in token:
+        return None
+    b64, sig = token.rsplit(".", 1)
+    expected = hmac.new(ctx.settings.approval_secret.encode(), b64.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    try:
+        pad = "=" * ((4 - len(b64) % 4) % 4)
+        data = json.loads(base64.urlsafe_b64decode(b64 + pad).decode())
+        if int(data.get("exp") or 0) < int(time.time()):
+            return None
+        app_id = str(data.get("app") or "")
+        dec = str(data.get("dec") or "")
+        if not app_id or dec not in (ACCEPT, DECLINE):
+            return None
+        return app_id, dec
+    except Exception:
+        return None
 
 
 # --------------------------------------------------------------------------- parsing
@@ -300,6 +334,13 @@ def apply_policy_decision(
         emit_activity("ONBOARDING", f"Policy Accepted ({app.id})", "SUCCESS", level="SUCCESS", app_id=app.id)
         _publish(app, STATUS_POLICY_ACCEPTED, "Candidate accepted the company policy", "SUCCESS")
         result = finish("ACCEPTED")
+        # Automatically send the Document Verification email once the candidate accepts the policy.
+        if not wf.get("doc_req_outbox_id") and not wf.get("documents_verified"):
+            from app.agents.onboarding_workflow import send_document_verification_email
+            doc_row = send_document_verification_email(s, ctx, app, actor=actor)
+            if doc_row is not None:
+                result["doc_outbox_id"] = doc_row.id
+                result["outbox_ids"] = [doc_row.id]
         if wf.get("documents_verified") and not wf.get("onboarded_at"):
             # Documents were verified while we waited for this reply: finish the automated onboarding now.
             from app.agents.onboarding_workflow import complete_onboarding_if_ready
@@ -329,6 +370,19 @@ def apply_policy_decision(
              "Candidate declined the company policy (NOT INTERESTED) - onboarding stopped"
              + (" (recorded by recruiter)" if source == "RECRUITER" else ""))
     cancelled = _cancel_pending_onboarding_mail(s, app)
+    try:
+        from sqlalchemy import update as _sa_update
+        from app.db.models import SchedulingReminder
+        from app.domain.states import AppState
+        if app.state not in (AppState.REJECTED.value, AppState.WITHDRAWN.value, AppState.CLOSED.value):
+            app.state = AppState.WITHDRAWN.value
+        s.execute(
+            _sa_update(SchedulingReminder)
+            .where(SchedulingReminder.application_id == app.id, SchedulingReminder.status == "PENDING")
+            .values(status="SKIPPED")
+        )
+    except Exception:
+        pass
     record_event(s, "CANDIDATE_NOT_INTERESTED", application=app, actor=actor,
                  source="GMAIL" if source == "EMAIL" else source,
                  source_message_id=email.provider_message_id if email else None,

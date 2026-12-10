@@ -204,6 +204,43 @@ def _append_history(wf: dict[str, Any], status: str, actor: str, note: str, outb
 
 
 # --------------------------------------------------------------------------- Step 1: Recruiter Approve / Reject
+def send_document_verification_email(
+    s: Session,
+    ctx: AppContext,
+    app: Application,
+    *,
+    actor: str = "system",
+) -> EmailOutbox | None:
+    """Send Document Verification email with upload link (called automatically once policy is accepted)."""
+    wf = get_workflow_state(app)
+    if wf.get("not_interested_at") or wf.get("onboarding_locked"):
+        return None
+    if wf.get("doc_req_outbox_id"):
+        return s.get(EmailOutbox, wf["doc_req_outbox_id"])
+    now = utcnow()
+    doc_deadline = wf.get("doc_deadline") or (now + timedelta(days=5)).strftime("%Y-%m-%d")
+    vars_ = _base_vars(s, ctx, app)
+    vars_["doc_deadline"] = doc_deadline
+    policy_atts = policy_attachments(ctx)
+    vars_["policy_list"] = policy_list_text(policy_atts)
+    to_addr = (app.reply_to_addr or vars_["candidate_email"]).strip().lower()
+    if not to_addr:
+        return None
+    doc_row = enqueue_email(
+        s, ctx, template_key="candidate_doc_verification", to_addr=to_addr, variables=vars_,
+        idempotency_key=f"cand-doc-req:{app.id}", category="CANDIDATE_ONBOARDING", application=app,
+        attachments=policy_atts or None,
+    )
+    wf["doc_req_outbox_id"] = doc_row.id if doc_row else None
+    wf["doc_deadline"] = doc_deadline
+    if wf.get("status") in ("Awaiting Policy Acceptance", "Policy Accepted", "Selected", ""):
+        wf["status"] = "Documents Pending"
+    _append_history(wf, "Documents Pending", actor, f"Document verification requested (due {doc_deadline})",
+                    doc_row.id if doc_row else None)
+    _save_workflow_state(s, app, wf)
+    return doc_row
+
+
 def select_candidate(
     s: Session,
     ctx: AppContext,
@@ -212,7 +249,7 @@ def select_candidate(
     actor: str = "recruiter",
     note: str = "",
 ) -> dict[str, Any]:
-    """Approve candidate -> Selected + Congratulations email + Document Verification email -> Documents Pending."""
+    """Approve candidate -> Selected + Policy Acceptance email (with Yes/Not Interested buttons & mockup PDF)."""
     app = s.get(Application, app_id)
     if app is None:
         raise ValueError("Application not found.")
@@ -224,9 +261,9 @@ def select_candidate(
         raise ValueError("Candidate has already been rejected.")
     if wf.get("selected_at"):
         return {
-            "status": wf.get("status", "Documents Pending"),
+            "status": wf.get("status", "Awaiting Policy Acceptance"),
             "already_selected": True,
-            "outbox_ids": [x for x in (wf.get("selection_outbox_id"), wf.get("doc_req_outbox_id")) if x],
+            "outbox_ids": [x for x in (wf.get("selection_outbox_id"), wf.get("policy_offer_outbox_id"), wf.get("doc_req_outbox_id")) if x],
         }
 
     now = utcnow()
@@ -235,56 +272,57 @@ def select_candidate(
     vars_ = _base_vars(s, ctx, app)
     vars_["note"] = note.strip()
     vars_["doc_deadline"] = doc_deadline
-    # Spec 3: the company policy documents travel with the Document Verification email.
     policy_atts = policy_attachments(ctx)
     vars_["policy_list"] = policy_list_text(policy_atts)
-    if not policy_atts:
-        import logging
-        logging.getLogger("onboarding").warning(
-            "No company policy documents configured (POLICY_DOCUMENTS / %s) - document verification email for %s "
-            "is sent without policy attachments", ctx.settings.policy_documents_dir, app.id)
+    from app.agents.policy_acceptance import ACCEPT, DECLINE, policy_decision_token
+    base = (ctx.settings.app_base_url or "http://127.0.0.1:8000").rstrip("/")
+    vars_["policy_accept_url"] = f"{base}/candidate/policy/respond?token={policy_decision_token(ctx, app, ACCEPT)}"
+    vars_["policy_decline_url"] = f"{base}/candidate/policy/respond?token={policy_decision_token(ctx, app, DECLINE)}"
 
     to_addr = (app.reply_to_addr or vars_["candidate_email"]).strip().lower()
     sel_row: EmailOutbox | None = None
-    doc_row: EmailOutbox | None = None
+    pol_row: EmailOutbox | None = None
     if to_addr:
         sel_row = enqueue_email(
             s, ctx, template_key="candidate_selected", to_addr=to_addr, variables=vars_,
             idempotency_key=f"cand-selected:{app.id}", category="CANDIDATE_ONBOARDING", application=app,
         )
-        doc_row = enqueue_email(
-            s, ctx, template_key="candidate_doc_verification", to_addr=to_addr, variables=vars_,
-            idempotency_key=f"cand-doc-req:{app.id}", category="CANDIDATE_ONBOARDING", application=app,
+        pol_row = enqueue_email(
+            s, ctx, template_key="candidate_policy_offer", to_addr=to_addr, variables=vars_,
+            idempotency_key=f"cand-policy-offer:{app.id}", category="CANDIDATE_ONBOARDING", application=app,
             attachments=policy_atts or None,
         )
 
     _append_history(wf, "Selected", actor, note.strip() or "Candidate approved by Recruiter", sel_row.id if sel_row else None)
-    _append_history(wf, "Documents Pending", actor, f"Document verification requested (due {doc_deadline})", doc_row.id if doc_row else None)
+    _append_history(wf, "Awaiting Policy Acceptance", actor, "Policy document sent for candidate acceptance",
+                    pol_row.id if pol_row else None)
     wf.update({
-        "status": "Documents Pending",
+        "status": "Awaiting Policy Acceptance",
         "selected_at": now_iso,
         "selected_by": actor,
         "selection_outbox_id": sel_row.id if sel_row else None,
-        "doc_req_outbox_id": doc_row.id if doc_row else None,
+        "policy_offer_outbox_id": pol_row.id if pol_row else None,
+        "doc_req_outbox_id": None,
         "doc_deadline": doc_deadline,
         "policy_status": POLICY_PENDING,
         "policy_requested_at": now_iso,
-        "policy_request_message_id": doc_row.rfc822_message_id if doc_row else None,
+        "policy_request_message_id": pol_row.rfc822_message_id if pol_row else None,
         "policy_documents": [a["filename"] for a in policy_atts],
         "documents": wf.get("documents") or {},
     })
     _save_workflow_state(s, app, wf)
     record_event(
         s, "CANDIDATE_SELECTED", application_id=app.id, actor=actor,
-        payload={"status": "Documents Pending", "selection_outbox_id": sel_row.id if sel_row else None,
-                 "doc_req_outbox_id": doc_row.id if doc_row else None, "note": note[:300]},
+        payload={"status": "Awaiting Policy Acceptance", "selection_outbox_id": sel_row.id if sel_row else None,
+                 "policy_offer_outbox_id": pol_row.id if pol_row else None, "note": note[:300]},
     )
     try:
-        publish_status(app.id, "Documents Pending", stage="SELECTION", detail="Candidate selected; documents requested")
+        publish_status(app.id, "Awaiting Policy Acceptance", stage="SELECTION",
+                       detail="Candidate selected; policy acceptance requested")
     except Exception:
         pass
-    outbox_ids = [x.id for x in (sel_row, doc_row) if x is not None]
-    return {"status": "Documents Pending", "already_selected": False, "outbox_ids": outbox_ids}
+    outbox_ids = [x.id for x in (sel_row, pol_row) if x is not None]
+    return {"status": "Awaiting Policy Acceptance", "already_selected": False, "outbox_ids": outbox_ids}
 
 
 def reject_candidate(
