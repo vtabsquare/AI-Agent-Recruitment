@@ -30,6 +30,7 @@ EVENT_AUDIENCE: dict[str, set[str]] = {
     "ANSWER_EVALUATED": {RECRUITER},
     "ANSWER_REVIEWED": {RECRUITER},
     "QUESTION_CHECKED": {RECRUITER},
+    "QUESTION_ADDED": {RECRUITER},  # recruiter custom question (carries the expected answer: never to candidate)
     "PROCTOR_ALERT": {RECRUITER},
     "PROCTOR_WARNING": {CANDIDATE},
     "HAND_RAISED": {CANDIDATE, RECRUITER},

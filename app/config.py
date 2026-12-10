@@ -158,8 +158,12 @@ class Settings(BaseModel):
     default_slot_min_notice_minutes: int = 30     # a default slot must start at least this far in the future
     default_slot_search_days: int = 30            # horizon used to surface the next available date(s)
     slot_booking_scope: str = "global"            # global (one interview per slot) | interviewer (per coordinator)
-    # Candidate "Yes, I'm available" only HOLDS the slot; the recruiter clicks Confirm Interview to book it.
+    # Default-slot Yes/No flow with DB slot reservations (interview_slot_reservations).
     scheduling_recruiter_confirmation: bool = True
+    # Review Update Part 1 / Section 1: candidate "Yes" locks the slot as CONFIRMED and books the interview
+    # immediately (no recruiter click). False = optional manual mode: "Yes" only HOLDS the slot and the recruiter
+    # clicks Confirm Interview / Decline (Section 6A).
+    scheduling_auto_confirm: bool = True
     # --- Resume-based AI interview questions (Interview Workflow Improvements - Phase 3) ---
     interview_question_source: str = "ai_resume"  # ai_resume | common_bank
     ai_question_count: int = 18                   # 15-20, split over Verbal / Technical / Scenario / Coding
@@ -378,6 +382,7 @@ class Settings(BaseModel):
             default_slot_search_days=int(e("DEFAULT_SLOT_SEARCH_DAYS") or 30),
             slot_booking_scope=(e("SLOT_BOOKING_SCOPE") or "global").strip().lower(),
             scheduling_recruiter_confirmation=_bool(e("SCHEDULING_RECRUITER_CONFIRMATION"), True),
+            scheduling_auto_confirm=_bool(e("SCHEDULING_AUTO_CONFIRM"), True),
             interview_question_source=(e("INTERVIEW_QUESTION_SOURCE") or "ai_resume").strip().lower(),
             ai_question_count=max(15, min(20, int(e("AI_QUESTION_COUNT") or 18))),
             live_timer_requires_both_participants=_bool(e("LIVE_TIMER_REQUIRES_BOTH_PARTICIPANTS"), True),

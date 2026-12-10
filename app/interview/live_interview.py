@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import time
 import uuid
 from collections import deque
@@ -62,6 +63,7 @@ AUDIT_CATEGORIES = {
     "QUESTION_LAUNCHED": "Questions",
     "QUESTION_CHECKED": "Questions",
     "QUESTION_UNCHECKED": "Questions",
+    "CUSTOM_QUESTION_ADDED": "Questions",
     "ANSWER_SUBMITTED": "Answers & Scores",
     "VOICE_RECORDING_UPLOADED": "Answers & Scores",
     "AI_SCORE_COMPUTED": "Answers & Scores",
@@ -716,6 +718,59 @@ class LiveInterviewService:
         data = {"selected_question_ids": selected_ids, "selected_count": len(selected_ids)}
         self._emit("QUESTIONS_SELECTED", data)
         return data
+
+    def add_custom_question(self, s: Session, sess: InterviewSession, *, text: str, section: str,
+                            difficulty: str, expected_answer: str = "", actor: str) -> dict:
+        """Manual interview conducting (Section 6B): the recruiter adds their own question to this session.
+
+        The row is appended (never replaces generated questions), is VERBAL mode, and is launched only when the
+        recruiter clicks Launch Question. The expected answer stays recruiter-only like every other question.
+        """
+        from app.interview.ai_question_gen import CATEGORIES, normalize_category
+        from app.interview.common_bank import build_reference_answer
+
+        self._require_open(sess)
+        q_text = re.sub(r"\s+", " ", (text or "")).strip()
+        if len(q_text) < 10:
+            raise ValueError("Please enter the full question (at least 10 characters).")
+        if len(q_text) > 1200:
+            raise ValueError("The question is too long (maximum 1200 characters).")
+        sec = normalize_category(section)
+        if sec == "CODING" or sec not in CATEGORIES:
+            sec = "TECHNICAL"  # custom coding tasks need an executable spec; ask them as verbal questions
+        diff = (difficulty or "INTERMEDIATE").strip().upper()
+        if diff not in ("BASIC", "INTERMEDIATE", "ADVANCED"):
+            diff = "INTERMEDIATE"
+        rows = self.rows(s, sess)
+        app = s.get(Application, sess.application_id)
+        job = s.get(JobOpening, app.job_id) if app and app.job_id else None
+        ref = (expected_answer or "").strip()[:4000]
+        kps: list[str] = []
+        if ref:
+            kps = [ln.strip(" -•*\t") for ln in ref.splitlines() if ln.strip(" -•*\t")][:6]
+        else:
+            ref, kps = build_reference_answer(q_text, role=job.title if job else "")
+        seq = max([r.sequence for r in rows] or [0]) + 1
+        row = SessionQuestionSet(
+            interview_session_id=sess.id, application_id=sess.application_id,
+            interview_round_id=sess.interview_round_id, sequence=seq, source_type="RECRUITER_CUSTOM",
+            question_id=f"CUS-{sess.id}-{seq}"[:64], question_text=q_text, difficulty=diff,
+            competency=f"Recruiter Custom - {sec.replace('_', ' ').title()}"[:128],
+            clarification_notes="Explain clearly with a practical example from your experience.",
+            presented=False, reference_answer=ref, expected_key_points=kps or [ref[:120]],
+            live_status="PENDING", recruiter_checked=False, question_mode="VERBAL", is_selected=True,
+            question_category=sec,
+        )
+        s.add(row)
+        s.flush()
+        self._audit(s, sess, "CUSTOM_QUESTION_ADDED", actor=actor, actor_role="RECRUITER",
+                    question_id=row.question_id, details={"order_index": seq, "section": sec, "difficulty": diff})
+        # recruiter-only event: carries the expected answer, so it is never broadcast to the candidate screen
+        q = self._q_public(row, len(rows) + 1, include_solution=True)
+        q.update({"live_status": "PENDING", "recruiter_checked": False, "reference_answer": row.reference_answer,
+                  "expected_key_points": list(row.expected_key_points or []), "answer": None})
+        self._emit("QUESTION_ADDED", q)
+        return {"question": q}
 
     def review_answer(self, s: Session, sess: InterviewSession, answer_id: str, *, note: str,
                       override_score: int | None, actor: str) -> dict:

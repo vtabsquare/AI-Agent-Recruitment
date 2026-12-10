@@ -4,7 +4,14 @@ Every selectable working day offers fixed default slots (by default Morning 11:0
 15:30-17:00 in the round's timezone). The recruiter only picks a DATE; the system shows which slots are still
 free across ALL applications and sends them with one click (``send_default_slots``).
 
-Booking is two-step:
+Booking (Review Update Part 1 / Section 1 - ``SCHEDULING_AUTO_CONFIRM=true``, the default):
+
+   Candidate "Yes, I'm available" + preferred slot -> ``candidate_accepts_slot`` atomically locks the slot and
+   immediately runs ``confirm_interview`` (reservation CONFIRMED, Interview + InterviewSession + VTab links,
+   confirmation emails to candidate AND recruiter). No recruiter click is needed. If the automatic booking
+   cannot complete (e.g. a calendar outage) the slot stays HELD and the recruiter is asked to confirm it manually.
+
+Optional manual mode (``SCHEDULING_AUTO_CONFIRM=false``) is two-step:
 
 1. Candidate "Yes, I'm available" + preferred slot  -> the slot is HELD (``candidate_selects_slot``); nothing
    is booked yet and the recruiter is notified (email + dashboard).
@@ -419,8 +426,10 @@ def send_default_slots(ctx: AppContext, s: Session, req: SchedulingRequest, day:
 
 # ============================================================================== candidate: yes / no
 def candidate_selects_slot(ctx: AppContext, s: Session, req: SchedulingRequest, offer: CandidateSlotOffer,
-                           slot: AdminAvailabilitySlot, *, actor: str, via: str = "web") -> InterviewSlotReservation:
-    """Candidate said "Yes, I'm available": HOLD the slot and ask the recruiter to confirm. Nothing is booked."""
+                           slot: AdminAvailabilitySlot, *, actor: str, via: str = "web",
+                           notify: bool = True) -> InterviewSlotReservation:
+    """Candidate said "Yes, I'm available": HOLD the slot. With ``notify`` the recruiter is asked to confirm
+    (manual mode); the auto-confirm path passes ``notify=False`` and books right away."""
     app = s.get(Application, req.application_id)
     claimed = s.execute(update(AdminAvailabilitySlot).where(
         AdminAvailabilitySlot.id == slot.id, AdminAvailabilitySlot.status.in_(["OFFERED", "APPROVED"]),
@@ -442,14 +451,56 @@ def candidate_selects_slot(ctx: AppContext, s: Session, req: SchedulingRequest, 
                 other.status = "RELEASED"
     cancel_reminders(s, req_id=req.id)
     sched_transition(s, req, Q.CANDIDATE_ACCEPTED, reason=f"candidate available for preferred slot ({via}); "
-                     "awaiting recruiter confirmation", actor=actor, payload={"slot": slot.id, "offer": offer.id,
+                     + ("awaiting recruiter confirmation" if notify else "auto-confirming"), actor=actor, payload={"slot": slot.id, "offer": offer.id,
                                                                               "reservation": res.id})
     sched_event(s, app.id, "CANDIDATE_SLOT_HELD", req=req, actor=actor,
                 payload={"slot": slot.id, "reservation": res.id, "via": via})
-    notify_recruiter_selection(ctx, s, req, slot, res)
-    live("Candidate Available", f"preferred slot {fmt_range(slot.start_utc, slot.end_utc, round_tz(s.get(InterviewRound, req.interview_round_id)))}"
-         " held - awaiting recruiter confirmation", app=app, cand=candidate_name(s, app), level="SUCCESS")
+    if notify:
+        notify_recruiter_selection(ctx, s, req, slot, res)
+        live("Candidate Available", f"preferred slot {fmt_range(slot.start_utc, slot.end_utc, round_tz(s.get(InterviewRound, req.interview_round_id)))}"
+             " held - awaiting recruiter confirmation", app=app, cand=candidate_name(s, app), level="SUCCESS")
     return res
+
+
+@dataclass
+class AcceptOutcome:
+    """Result of a candidate "Yes": ``interview`` is set when the booking was confirmed automatically."""
+    reservation_id: str
+    interview: Interview | None
+    auto_confirmed: bool
+    fallback_reason: str = ""
+
+
+def candidate_accepts_slot(ctx: AppContext, s: Session, req: SchedulingRequest, offer: CandidateSlotOffer,
+                           slot: AdminAvailabilitySlot, *, actor: str, via: str = "web") -> AcceptOutcome:
+    """Candidate "Yes" (web or email). Auto-confirm mode locks + books immediately; manual mode only holds.
+
+    Raises ``SlotUnavailable`` when the slot was taken by another candidate (nothing is changed then).
+    """
+    auto = bool(getattr(ctx.settings, "scheduling_auto_confirm", True))
+    res = candidate_selects_slot(ctx, s, req, offer, slot, actor=actor, via=via, notify=not auto)
+    if not auto:
+        return AcceptOutcome(res.id, None, False)
+    res_id, req_id, slot_id, app_id = res.id, req.id, slot.id, req.application_id
+    sched_event(s, app_id, "CANDIDATE_SLOT_AUTO_CONFIRMING", req=req, actor=actor,
+                payload={"slot": slot_id, "reservation": res_id, "via": via})
+    try:
+        iv = confirm_interview(ctx, s, req, actor=f"auto-confirm:{actor or 'candidate'}")
+    except SchedulingError as exc:
+        # The hold is preserved by confirm_interview(); hand the slot to the recruiter for a manual confirm.
+        log.warning("Auto-confirm failed for %s, falling back to recruiter confirmation: %s", req_id, exc)
+        req = s.get(SchedulingRequest, req_id)
+        res = s.get(InterviewSlotReservation, res_id)
+        slot = s.get(AdminAvailabilitySlot, slot_id)
+        app = s.get(Application, app_id)
+        sched_event(s, app_id, "AUTO_CONFIRM_FALLBACK", req=req, payload={"reservation": res_id,
+                                                                          "error": str(exc)[:300]})
+        if res is not None and res.status == "HELD":
+            notify_recruiter_selection(ctx, s, req, slot, res)
+        live("Auto-Confirm Pending", f"slot held; recruiter confirmation needed ({str(exc)[:80]})", app=app,
+             cand=candidate_name(s, app), level="WARNING")
+        return AcceptOutcome(res_id, None, False, fallback_reason=str(exc))
+    return AcceptOutcome(res_id, iv, True)
 
 
 def notify_recruiter_selection(ctx: AppContext, s: Session, req: SchedulingRequest, slot: AdminAvailabilitySlot,
@@ -496,8 +547,10 @@ def candidate_not_available(ctx: AppContext, s: Session, req: SchedulingRequest,
     offer.status, offer.response_kind, offer.responded_at = "RESCHEDULE_REQUESTED", "NOT_AVAILABLE", utcnow()
     for o in offer.options:
         sl = s.get(AdminAvailabilitySlot, o["slot_id"])
-        if sl is not None and sl.status == "OFFERED":
+        if sl is not None and sl.status in ("OFFERED", "APPROVED"):
             sl.status = "RELEASED"
+    # free any slot lock still held for this request so other candidates can take it immediately
+    release_reservations(s, req_id=req.id, reason="candidate not available", statuses=("HELD",))
     cancel_reminders(s, req_id=req.id)
     sched_transition(s, req, Q.CANDIDATE_RESCHEDULE_REQUESTED, reason="candidate not available for offered slots",
                      actor=actor)

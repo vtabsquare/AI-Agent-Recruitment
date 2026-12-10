@@ -53,9 +53,9 @@
       </div>
     </div>
     <div class="filters" id="qFilters" style="border-bottom:none;">
-      <button data-sec="ALL" class="on">All sections</button><button data-sec="VERBAL">1 · Verbal</button>
-      <button data-sec="TECHNICAL">2 · Technical</button><button data-sec="SCENARIO">3 · Scenario</button>
-      <button data-sec="CODING">4 · Coding</button>
+      <button data-sec="ALL" class="on">All sections</button><button data-sec="TECHNICAL">1 · Technical</button>
+      <button data-sec="SCENARIO">2 · Scenario</button><button data-sec="EXPERIENCE_PROJECT">3 · Experience / Project</button>
+      <button data-sec="CODING">4 · Coding</button><button data-sec="PROBLEM_SOLVING">5 · Problem-Solving</button>
       <span style="width:12px"></span>
       <button data-diff="ALL" class="on">All levels</button><button data-diff="BASIC">Basic</button>
       <button data-diff="INTERMEDIATE">Intermediate</button><button data-diff="ADVANCED">Advanced</button>
@@ -121,9 +121,14 @@
     $("tabCount").textContent = state.tab_switch_count ? `⚠ ${state.tab_switch_count} tab switch${state.tab_switch_count > 1 ? "es" : ""}` : "";
   }
 
-  const SEC_SHORT = { VERBAL: "Verbal", TECHNICAL: "Technical", SCENARIO: "Scenario", CODING: "Coding" };
+  const SEC_SHORT = { TECHNICAL: "Technical", SCENARIO: "Scenario", EXPERIENCE_PROJECT: "Experience / Project",
+                      CODING: "Coding", PROBLEM_SOLVING: "Problem-Solving", VERBAL: "Experience / Project" };
   let secFilter = "ALL", diffFilter = "ALL";
-  function secOf(q) { return q.section || ((q.question_mode || "VERBAL") === "CODING" ? "CODING" : "VERBAL"); }
+  function secOf(q) {
+    if ((q.question_mode || "VERBAL") === "CODING") return "CODING";
+    const s = q.section || "TECHNICAL";
+    return s === "VERBAL" ? "EXPERIENCE_PROJECT" : s;
+  }
   document.getElementById("qFilters").onclick = (ev) => {
     const b = ev.target.closest("button"); if (!b) return;
     if (b.dataset.sec) { secFilter = b.dataset.sec; document.querySelectorAll("#qFilters [data-sec]").forEach((x) => x.classList.toggle("on", x === b)); }
@@ -254,6 +259,8 @@
       renderList();
     } else if (type === "QUESTION_CHECKED") {
       if (q) { q.recruiter_checked = d.is_checked; q.live_status = d.live_status; } renderList();
+    } else if (type === "QUESTION_ADDED") {
+      if (!q) { state.questions = (state.questions || []).concat([d]); renderList(); }
     } else if (type === "PROCTOR_ALERT") {
       state.tab_switch_count = d.violation_count; renderHeader();
       const bad = d.level === "VIOLATION";

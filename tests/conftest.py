@@ -47,6 +47,9 @@ class Harness:
             scheduling_enabled=False,
             # Legacy suites exercise the single-step booking path; Phase 1 slot tests enable recruiter confirmation.
             scheduling_recruiter_confirmation=False,
+            # Existing suites exercise the manual "hold -> recruiter Confirm Interview" path; the Review Update
+            # auto-confirm default is covered by tests/test_review_part1_*.py.
+            scheduling_auto_confirm=False,
             interview_question_source="common_bank",
             live_timer_requires_both_participants=False,
             email_thread_unify_subject=False,

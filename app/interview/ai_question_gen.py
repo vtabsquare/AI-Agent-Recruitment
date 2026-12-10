@@ -5,8 +5,10 @@ Replaces loading the whole static Common Question Bank into every live session. 
 1. ``candidate_context``  - role + required skills (Role KB / job), seniority from stated experience, the
                             candidate's skills, frameworks, tools, databases, employment, projects and education
                             (``Application.profile_snapshot``) and an excerpt of the primary resume text.
-2. ``plan_counts``        - 15-20 questions (``AI_QUESTION_COUNT``, default 18) split over 4 sections:
-                            VERBAL, TECHNICAL, SCENARIO, CODING.
+2. ``plan_counts``        - 15-20 questions (``AI_QUESTION_COUNT``, default 18) split over the 5 required
+                            sections (Review Update Part 1 / Section 3): TECHNICAL, SCENARIO,
+                            EXPERIENCE_PROJECT, CODING, PROBLEM_SOLVING. Legacy ``VERBAL`` rows of existing
+                            sessions are shown under Experience / Project (``section_of``) - nothing is rewritten.
 3. ``difficulty_plan``    - BASIC / INTERMEDIATE / ADVANCED balanced for the candidate's experience level.
 4. Gemini generates the questions with reference answers (``interview_questions_v1`` prompt). Output is
    validated, de-duplicated and topped up from the deterministic fallback, which is also used on its own when
@@ -21,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -30,16 +32,25 @@ from app.logging_setup import get_logger
 
 log = get_logger("interview.ai_questions")
 
-CATEGORIES = ("VERBAL", "TECHNICAL", "SCENARIO", "CODING")
+# Review Update Part 1 / Section 3: the 5 required question sections, in display order.
+CATEGORIES = ("TECHNICAL", "SCENARIO", "EXPERIENCE_PROJECT", "CODING", "PROBLEM_SOLVING")
 CATEGORY_LABELS = {
-    "VERBAL": "Section 1 – Verbal Questions",
-    "TECHNICAL": "Section 2 – Technical Questions",
-    "SCENARIO": "Section 3 – Scenario-Based Questions",
+    "TECHNICAL": "Section 1 – Technical Questions",
+    "SCENARIO": "Section 2 – Scenario-Based Questions",
+    "EXPERIENCE_PROJECT": "Section 3 – Previous Work Experience / Project-Based Questions",
     "CODING": "Section 4 – Coding Questions",
+    "PROBLEM_SOLVING": "Section 5 – Problem-Solving Questions",
+    # legacy sessions persisted before the 5-section layout (rendered under EXPERIENCE_PROJECT)
+    "VERBAL": "Section 3 – Previous Work Experience / Project-Based Questions",
 }
+LEGACY_CATEGORY_MAP = {"VERBAL": "EXPERIENCE_PROJECT", "EXPERIENCE": "EXPERIENCE_PROJECT",
+                       "PROJECT": "EXPERIENCE_PROJECT", "PROBLEM": "PROBLEM_SOLVING"}
+AI_CATEGORIES = ("TECHNICAL", "SCENARIO", "EXPERIENCE_PROJECT", "PROBLEM_SOLVING")  # coding comes from the bank
 TIERS = ("BASIC", "INTERMEDIATE", "ADVANCED")
 MIN_QUESTIONS, MAX_QUESTIONS = 15, 20
 _SCENARIO_CATS = {"real-time scenario", "problem-solving", "project-based"}
+_PROBLEM_CATS = ("problem-solving", "problem solving", "debug", "troubleshoot", "optimi")
+_PROJECT_CATS = ("project-based", "project based", "past experience", "experience", "introduction")
 
 
 # ------------------------------------------------------------------------------------------- data model
@@ -57,13 +68,37 @@ class GenQuestion:
     bank_question_id: str | None = None
 
 
+def normalize_category(value: str | None) -> str:
+    v = re.sub(r"[^A-Z_]", "_", str(value or "").strip().upper()).strip("_")
+    v = LEGACY_CATEGORY_MAP.get(v, v)
+    if v.startswith("PROBLEM"):
+        return "PROBLEM_SOLVING"
+    if v.startswith(("EXPERIENCE", "PROJECT", "PREVIOUS", "WORK")):
+        return "EXPERIENCE_PROJECT"
+    if v.startswith("SCENARIO"):
+        return "SCENARIO"
+    return v if v in CATEGORIES else "TECHNICAL"
+
+
 class LLMQuestion(BaseModel):
-    category: Literal["VERBAL", "TECHNICAL", "SCENARIO"]
+    category: Literal["TECHNICAL", "SCENARIO", "EXPERIENCE_PROJECT", "PROBLEM_SOLVING"]
     difficulty: Literal["BASIC", "INTERMEDIATE", "ADVANCED"]
     question: str = Field(min_length=12, max_length=600)
     reference_answer: str = Field(default="", max_length=2000)
     key_points: list[str] = Field(default_factory=list, max_length=8)
     skill: str = Field(default="", max_length=80)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _cat(cls, v):  # tolerate legacy / free-form section names from the model ("VERBAL", "Project-based")
+        c = normalize_category(v)
+        return "TECHNICAL" if c == "CODING" else c
+
+    @field_validator("difficulty", mode="before")
+    @classmethod
+    def _diff(cls, v):
+        d = str(v or "").strip().upper()
+        return {"EASY": "BASIC", "MEDIUM": "INTERMEDIATE", "HARD": "ADVANCED"}.get(d, d)
 
 
 class LLMQuestionSet(BaseModel):
@@ -128,12 +163,16 @@ def candidate_context(s: Session, sess: InterviewSession, *, job_id: str) -> dic
 
 # ------------------------------------------------------------------------------------------- planning
 def plan_counts(total: int) -> dict[str, int]:
+    """Split 15-20 questions over the 5 sections; every section gets >= 3 (one per difficulty tier)."""
     total = max(MIN_QUESTIONS, min(MAX_QUESTIONS, int(total or 18)))
     coding = 3 if total < 17 else 4
-    verbal = 3 if total < 16 else 4
-    rest = total - coding - verbal
-    scenario = max(3, round(rest * 0.4))
-    return {"VERBAL": verbal, "TECHNICAL": rest - scenario, "SCENARIO": scenario, "CODING": coding}
+    rest = total - coding
+    base, extra = divmod(rest, 4)
+    out = {c: base for c in AI_CATEGORIES}
+    for c in ("TECHNICAL", "SCENARIO", "PROBLEM_SOLVING", "EXPERIENCE_PROJECT")[:extra]:
+        out[c] += 1
+    out["CODING"] = coding
+    return {c: out[c] for c in CATEGORIES}
 
 
 _MIX = {"JUNIOR": (0.45, 0.40, 0.15), "MID": (0.25, 0.50, 0.25), "SENIOR": (0.10, 0.45, 0.45)}
@@ -163,78 +202,250 @@ def difficulty_plan(level: str, n: int) -> list[str]:
 def bank_category(q: InterviewQuestion) -> str:
     if (getattr(q, "question_mode", "VERBAL") or "VERBAL") == "CODING":
         return "CODING"
-    cat = (q.question_type or q.competency or "").lower()
+    cat = f"{q.question_type or ''} {q.competency or ''}".lower()
+    if any(c in cat for c in _PROBLEM_CATS):
+        return "PROBLEM_SOLVING"
+    if any(c in cat for c in ("project-based", "project based", "past experience")):
+        return "EXPERIENCE_PROJECT"
     if any(c in cat for c in _SCENARIO_CATS) or (q.bank_type or "") == "PRACTICAL":
         return "SCENARIO"
     return "TECHNICAL"
 
 
 # ------------------------------------------------------------------------------------------- generators
-def _verbal_templates(c: dict) -> list[tuple[str, str, str]]:
+# Simple English, strong technical depth (Review Update Part 1 / Sections 3.4-3.6). Every fallback question carries a
+# step-by-step expected answer: the approach, why it is correct, and the key concepts the recruiter should hear.
+Template = tuple[str, str, str, str, list[str]]   # (tier, question, competency, expected answer, key points)
+
+
+def _expected(steps: list[str], why: str, concepts: list[str], example: str = "") -> tuple[str, list[str]]:
+    lines = [f"Step {i}: {s}" for i, s in enumerate(steps, start=1)]
+    if example:
+        lines.append(f"Example: {example}")
+    lines.append(f"Why this is correct: {why}")
+    lines.append("Key concepts: " + ", ".join(concepts))
+    return "\n".join(lines), [s.split(" – ")[0][:140] for s in steps][:6]
+
+
+def _t(tier: str, text: str, comp: str, steps: list[str], why: str, concepts: list[str],
+       example: str = "") -> Template:
+    ref, kps = _expected(steps, why, concepts, example)
+    return tier, text, comp, ref, kps
+
+
+FIVE_PARTS = ("Please explain: (1) what the project was, (2) your own responsibilities, (3) the technical "
+              "challenges you faced, (4) how you solved them, and (5) the final outcome.")
+
+
+def _project_expected(context: str) -> tuple[list[str], str, list[str]]:
+    steps = [
+        f"Project – a clear one-line summary of {context}: the business goal, the users and the size of the system",
+        "Responsibilities – what the candidate personally owned (design, modules, data, deployment), not only "
+        "what the team did ('I' vs 'we')",
+        "Challenges – one or two concrete technical problems (performance, data quality, scale, integration, "
+        "deadlines) with real details",
+        "Solution – the options considered, the approach chosen and why, and the tools or code used to fix it",
+        "Outcome – a measurable result (time saved, speed-up, error rate, users served) and what was learned",
+    ]
+    why = ("A strong answer is specific and consistent: real names, numbers and trade-offs show hands-on ownership. "
+           "Vague answers with only 'we' and no technical detail suggest limited personal contribution.")
+    return steps, why, ["ownership", "technical depth", "trade-offs", "measurable impact"]
+
+
+def _experience_templates(c: dict) -> list[Template]:
     role, skills = c["role"], c["focus_skills"]
     top = ", ".join(skills[:3]) or role
-    out = [
-        ("BASIC", "Introduce yourself and walk us through your professional background and how it prepares "
-                  f"you for the {role} role.", "Communication - Introduction"),
-    ]
+    out: list[Template] = []
+    steps, why, concepts = _project_expected("the most recent project")
+    out.append(_t("BASIC", f"Tell us about the most recent project you worked on. {FIVE_PARTS}",
+                  "Project-Based - Recent Project", steps, why, concepts))
     if c["jobs"]:
         j = c["jobs"][0]
         where = " at ".join(x for x in [j.get("title"), j.get("company")] if x)
-        out.append(("INTERMEDIATE", f"In your role as {where}, what were your main responsibilities and which "
-                                    "achievement are you most proud of? Explain your personal contribution.",
-                    "Past Experience"))
-    else:
-        out.append(("INTERMEDIATE", "Describe the most significant responsibility you have held so far and what "
-                                    "you personally delivered.", "Past Experience"))
+        steps, why, concepts = _project_expected(f"a key project in the {where} role")
+        out.append(_t("INTERMEDIATE", f"In your role as {where}, pick the most important project you delivered. "
+                      f"{FIVE_PARTS}", "Past Experience - Previous Role", steps, why, concepts))
+    if len(c["jobs"]) > 1:
+        j = c["jobs"][1]
+        where = " at ".join(x for x in [j.get("title"), j.get("company")] if x)
+        steps, why, concepts = _project_expected(f"work done as {where}")
+        out.append(_t("INTERMEDIATE", f"Before your current job you worked as {where}. Describe one piece of work "
+                      f"from that role that you are proud of. {FIVE_PARTS}", "Past Experience - Earlier Role",
+                      steps, why, concepts))
     if c["projects"]:
         p = c["projects"][0]
         name = p.get("name") or "your main project"
         tech = ", ".join((p.get("technologies") or [])[:3])
-        out.append(("INTERMEDIATE", f"Your resume mentions the project \"{name}\"{f' using {tech}' if tech else ''}. "
-                                    "Explain the problem it solved, the architecture and the trade-offs you made.",
-                    "Project-Based - Resume"))
-    else:
-        out.append(("INTERMEDIATE", f"Walk us through a project where you used {top}: the goal, your design "
-                                    "choices and the outcome.", "Project-Based - Resume"))
-    if skills:
-        out.append(("BASIC", f"Explain the core concepts of {skills[0]} to a non-technical stakeholder and why it "
-                             "matters for the business.", f"Conceptual Explanation - {skills[0]}"))
-    out.append(("ADVANCED", "Tell us about a time you disagreed with a technical decision in your team. How did you "
-                            "communicate your view and what was the result?", "Communication - Collaboration"))
-    out.append(("BASIC", "How do you keep your technical skills current? Share something you learned recently and "
-                         "how you applied it.", "Learning & Growth"))
+        steps, why, concepts = _project_expected(f"the project \"{name}\"")
+        out.append(_t("INTERMEDIATE", f"Your resume mentions the project \"{name}\""
+                      f"{f' built with {tech}' if tech else ''}. {FIVE_PARTS}", "Project-Based - Resume Project",
+                      steps, why, concepts))
+    steps, why, concepts = _project_expected(f"a project that used {top}")
+    out.append(_t("INTERMEDIATE", f"Walk us through a real project where you used {top}. {FIVE_PARTS}",
+                  "Project-Based - Core Stack", steps, why, concepts))
+    steps, why, concepts = _project_expected("the hardest technical problem in a past project")
+    steps[3] = ("Solution – at least two options that were considered, the trade-offs (cost, risk, time, "
+                "performance) and why the final choice was right for that situation")
+    out.append(_t("ADVANCED", "Tell us about the hardest technical decision you made in a past project, where more "
+                  f"than one solution was possible. {FIVE_PARTS} Also explain what you would do differently today.",
+                  "Project-Based - Technical Decision", steps, why, concepts + ["design decisions"]))
+    steps, why, concepts = _project_expected("a system the candidate helped scale or improve")
+    out.append(_t("ADVANCED", "Describe a time a system you worked on had to handle much more data or many more users "
+                  f"than it was built for. {FIVE_PARTS}", "Project-Based - Scaling", steps, why,
+                  concepts + ["scalability", "monitoring"]))
     return out
 
 
-def _resume_technical(c: dict) -> list[tuple[str, str, str]]:
-    out = []
+def _resume_technical(c: dict) -> list[Template]:
+    out: list[Template] = []
     for i, sk in enumerate(c["focus_skills"][:6]):
         tier = TIERS[min(2, i % 3)]
         if tier == "BASIC":
-            txt = f"You list {sk} on your resume. Explain its key features and when you would choose it over alternatives."
+            out.append(_t(tier, f"What is {sk}, and what kind of problems do you use it for in your work? Give one "
+                          "simple example.", f"Resume Skill - {sk}",
+                          [f"Explain in one or two sentences what {sk} is and its main purpose",
+                           "Name the typical problems it solves and when it is the right choice",
+                           "Give one concrete example from real work (input, what was done, result)",
+                           "Mention one limitation or a case where another tool is better"],
+                          f"It shows real understanding of {sk}, not just knowing the name: purpose, use-case and "
+                          "limits.", [f"core purpose of {sk}", "typical use case", "limitations / alternatives"]))
         elif tier == "INTERMEDIATE":
-            txt = (f"Describe how you used {sk} in a real project: the problem, the implementation details and the "
-                   "pitfalls you had to avoid.")
+            out.append(_t(tier, f"Think of a real feature you built with {sk}. How did you set it up, and which "
+                          "common mistakes did you have to avoid?", f"Resume Skill - {sk}",
+                          ["Describe the feature and why it was needed",
+                           f"Explain the setup and the main {sk} building blocks used, step by step",
+                           "Name two or three common mistakes (wrong defaults, missing error handling, poor "
+                           "structure, untested edge cases) and how they were avoided",
+                           "Explain how the result was tested and verified"],
+                          "Practical implementation detail plus awareness of pitfalls separates hands-on users "
+                          "from people who only read about the tool.",
+                          ["practical implementation", "best practices", "testing and validation"]))
         else:
-            txt = (f"How would you tune and scale a {sk}-based component that has become a performance bottleneck in "
-                   "production? Explain how you would measure and validate the improvement.")
-        out.append((tier, txt, f"Resume Skill - {sk}"))
+            out.append(_t(tier, f"A part of your system built with {sk} has become slow as data and users grew. How "
+                          "would you find the cause and make it faster? How would you prove it is fixed?",
+                          f"Resume Skill - {sk}",
+                          ["Measure first – collect a baseline (response time, throughput, resource usage) from "
+                           "logs, metrics or a profiler",
+                           "Find the real bottleneck – slow query, heavy loop, network call, memory or locking – "
+                           "instead of guessing",
+                           "Fix the biggest cost first – e.g. indexing, caching, batching, pagination, async work or "
+                           "a better algorithm",
+                           "Re-run the same measurement or a load test and compare with the baseline",
+                           "Roll out safely and keep monitoring – have a rollback plan"],
+                          "Performance work must be driven by measurement; fixing the largest bottleneck gives the "
+                          "biggest gain and the before/after comparison proves the improvement.",
+                          ["profiling", "bottleneck analysis", "caching / indexing", "load testing", "monitoring"]))
     return out
 
 
-def _scenario_templates(c: dict) -> list[tuple[str, str, str]]:
-    role, top = c["role"], (c["focus_skills"][:1] or ["the system"])[0]
+def _scenario_templates(c: dict) -> list[Template]:
+    role, top = c["role"], (c["focus_skills"][:1] or ["data"])[0]
     return [
-        ("INTERMEDIATE", f"A critical {top} job you own fails in production at 2 AM and users are impacted. Walk us "
-                         "through your troubleshooting steps, communication and the permanent fix.",
-         "Real-Time Scenario - Production Issue"),
-        ("ADVANCED", f"You are asked to design a solution for a new {role} requirement with tight deadlines and "
-                     "changing scope. How do you decide the architecture and what do you deliberately leave out?",
-         "Real-Time Scenario - Architecture"),
-        ("BASIC", "Two stakeholders give you conflicting priorities for the same sprint. How do you decide what to "
-                  "work on and how do you communicate it?", "Problem-Solving - Decision Making"),
-        ("ADVANCED", "Data or results you delivered last week are reported as wrong. How do you investigate root cause, "
-                     "correct the impact and prevent it from happening again?", "Problem-Solving - Root Cause"),
+        _t("BASIC", "A user reports that a page in your application shows wrong totals, but only for some customers. "
+           "What would you check first, and how would you confirm the fix?", "Real-Time Scenario - Wrong Data",
+           ["Reproduce the problem with one affected customer and one unaffected customer",
+            "Compare their data and the code path – filters, joins, rounding, time zones, null values",
+            "Find the exact rule or query that produces the wrong total",
+            "Fix it, add a test for that case, and re-check the affected customers",
+            "Tell the users what was wrong and whether old reports need correcting"],
+           "Comparing a failing case with a working case quickly narrows the cause; a test stops it coming back.",
+           ["reproduce first", "root cause", "edge cases (nulls, time zones)", "regression test"]),
+        _t("INTERMEDIATE", "Imagine your application is taking too much time to load customer records from a "
+           "database. What steps would you take to find the problem and improve the query performance?",
+           "Real-Time Scenario - Slow Database Query",
+           ["Measure – find the slow query using logs, the slow-query log or an APM tool, and note its time",
+            "Run EXPLAIN / EXPLAIN ANALYZE to see the query plan – look for full table scans and large sorts",
+            "Add or fix indexes on the columns used in WHERE, JOIN and ORDER BY – select only needed columns",
+            "Reduce work – pagination, avoid N+1 queries, cache frequent reads, archive old data if needed",
+            "Re-measure with realistic data and confirm the improvement in production monitoring"],
+           "The query plan shows exactly where time is spent; indexes and less data scanned give the biggest gains, "
+           "and re-measuring proves the fix.",
+           ["EXPLAIN / query plan", "indexing", "N+1 queries", "pagination", "caching"],
+           example="A customer list query scanning 5 million rows drops from 8 s to 40 ms after adding an index on "
+                   "(customer_status, created_at) and returning 50 rows per page."),
+        _t("ADVANCED", f"A {top} job that runs every night failed at 2 AM and the morning reports are empty. Walk us "
+           "through how you would handle it: the immediate fix, finding the root cause, and stopping it from "
+           "happening again.", "Real-Time Scenario - Production Incident",
+           ["Restore service first – inform stakeholders, re-run the job safely or serve the last good data",
+            "Collect evidence – job logs, error messages, recent deployments, data or schema changes",
+            "Find the root cause – e.g. bad input data, timeout, expired credentials, disk full",
+            "Make a permanent fix and make the job safe to re-run (idempotent) with validation checks",
+            "Add alerts and monitoring so the team knows before users do – write a short post-mortem"],
+           "It balances quick recovery with a lasting fix; idempotent re-runs and alerting prevent repeat incidents.",
+           ["incident response", "root cause analysis", "idempotency", "monitoring and alerting"]),
+        _t("ADVANCED", f"Your team must launch a new {role} feature in two weeks, but the requirements keep changing. "
+           "How would you design the solution so it is easy to change later? What would you leave out of the "
+           "first version?", "Real-Time Scenario - Architecture Decision",
+           ["Agree on the smallest version that delivers real value (MVP) and list what is out of scope",
+            "Keep the design modular – clear interfaces, configuration instead of hard-coded rules",
+            "Choose proven, simple technology over new tools under a short deadline",
+            "Add tests around the core logic so changes are safe",
+            "Plan the follow-up work and explain the trade-offs to stakeholders"],
+           "Small scope plus modular design keeps delivery on time while leaving room for changing requirements.",
+           ["MVP scoping", "modular design", "trade-offs", "stakeholder communication"]),
+        _t("INTERMEDIATE", "Two important stakeholders give you different priorities for the same week. How do you "
+           "decide what to work on, and how do you explain the decision?", "Real-Time Scenario - Prioritisation",
+           ["Understand the impact and deadline of each request",
+            "Check with the manager or product owner on business priority",
+            "Agree on an order and give a realistic timeline to both people",
+            "Share progress early so nobody is surprised"],
+           "Decisions based on impact and agreed priorities, communicated openly, keep trust with both sides.",
+           ["impact-based prioritisation", "communication", "expectation setting"]),
+    ]
+
+
+def _problem_solving_templates(c: dict) -> list[Template]:
+    top = (c["focus_skills"][:1] or ["your main language"])[0]
+    return [
+        _t("BASIC", "Your code works on your machine but fails on the test server. What steps would you take to find "
+           "the reason?", "Problem-Solving - Environment Difference",
+           ["Read the exact error message and logs on the test server",
+            "Compare the environments – versions, configuration, environment variables, file paths, permissions",
+            "Reproduce the server setup locally (e.g. same container image) or add more logging on the server",
+            "Fix the difference and make the setup repeatable – pinned versions, config in code"],
+           "Most 'works on my machine' bugs come from environment differences; comparing them systematically finds "
+           "the cause quickly.", ["logs", "environment parity", "configuration management"]),
+        _t("BASIC", "You are given a large log file and must find which user caused the most errors today. How would "
+           "you solve this quickly, and how would you check your answer?", "Problem-Solving - Data Handling",
+           ["Filter only today's ERROR lines first so the data gets smaller",
+            "Extract the user id from each line (split, regex or a log tool)",
+            "Count errors per user with a dictionary / GROUP BY and pick the highest",
+            "Check the result by spot-checking a few lines for that user and the total count"],
+           "Filtering early and counting with a hash map is simple and runs in linear time even for big files.",
+           ["filtering", "hash map counting", "O(n) processing", "validation"]),
+        _t("INTERMEDIATE", "An API in your application becomes very slow only during peak hours. How would you find "
+           "where the time is spent, and what fixes would you try?", "Problem-Solving - Peak Load Performance",
+           ["Use monitoring / tracing to see which endpoint and which step is slow at peak time",
+            "Check shared resources – database connections, locks, CPU, memory, external API limits",
+            "Fix the main cause – connection pooling, caching, query optimisation, rate limiting or scaling out",
+            "Load-test with peak-like traffic to confirm the fix"],
+           "Problems that appear only under load usually come from shared, limited resources; tracing shows which.",
+           ["tracing", "connection pools", "caching", "horizontal scaling", "load testing"]),
+        _t("INTERMEDIATE", f"There is a bug in your {top} work that crashes or breaks the output once every few days, "
+           "and you cannot reproduce it easily. How would you track it down?", "Problem-Solving - Intermittent Bug",
+           ["Collect more evidence – full error traces, input details and timing around each failure",
+            "Look for a pattern – time of day, specific input, high load, two things running at once",
+            "Write a test or script that replays the suspicious input or load to reproduce it",
+            "Fix the root cause and keep the test so it never returns"],
+           "Intermittent bugs need data and patterns, not guesses; turning them into a reproducible test is the key.",
+           ["logging", "pattern analysis", "reproduction", "race conditions"]),
+        _t("ADVANCED", "The memory usage of your service keeps growing until it restarts every night. How would you "
+           "find the leak and fix it safely in production?", "Problem-Solving - Memory Leak",
+           ["Confirm the trend with memory metrics and note what increases with it (requests, jobs)",
+            "Take heap snapshots / memory profiles at two points in time and compare the growing objects",
+            "Find who keeps references – caches without limits, global lists, unclosed connections or files",
+            "Fix it (bounded cache, close resources, weak references) and test under load",
+            "Deploy gradually and watch the memory graph flatten"],
+           "Comparing snapshots shows exactly which objects grow; bounded caches and closing resources remove the "
+           "leak.", ["heap profiling", "object references", "bounded caches", "resource cleanup"]),
+        _t("ADVANCED", "Two parts of your system update the same record at the same time and the data sometimes ends "
+           "up wrong. How would you detect this problem and design a fix?", "Problem-Solving - Concurrency",
+           ["Detect it with logs / audit history showing two writes close together on the same record",
+            "Explain the race condition – both read the old value and the last write wins",
+            "Fix with transactions and row locks, optimistic locking (version column) or atomic updates",
+            "Add a test that runs the updates in parallel to prove the fix"],
+           "Concurrency bugs come from read-modify-write races; locking or versioning makes updates safe.",
+           ["race condition", "transactions", "optimistic locking", "atomic operations"]),
     ]
 
 
@@ -268,9 +479,11 @@ def _llm_questions(ctx, c: dict, counts: dict[str, int], diffs: dict[str, list[s
         if not ref:
             ref, kps2 = build_reference_answer(q.question, skill=q.skill, role=c["role"])
             kps = kps or kps2
-        res.append(GenQuestion(category=q.category, difficulty=q.difficulty, text=q.question.strip(),
+        res.append(GenQuestion(category=normalize_category(q.category), difficulty=q.difficulty,
+                               text=q.question.strip(),
                                reference_answer=ref, key_points=kps[:8] or [ref[:120]],
-                               competency=f"{q.category.title()} - {q.skill or c['role']}", source="AI"))
+                               competency=(f"{CATEGORY_LABELS[normalize_category(q.category)].split(' – ')[-1]}"
+                                           f" - {q.skill or c['role']}")[:128], source="AI"))
     return res
 
 
@@ -308,11 +521,9 @@ def build_question_set(ctx, s: Session, sess: InterviewSession, *, job_id: str,
                                                           InterviewQuestion.is_active == True)).all())  # noqa: E712
     bank.sort(key=lambda q: (skill_rank(q.question_text + " " + " ".join(q.skills or [])), rng.random()))
     fallback: dict[str, list[GenQuestion]] = {k: [] for k in CATEGORIES}
-    for tier, txt, comp in _verbal_templates(c):
-        ref, kps = build_reference_answer(txt, skill=comp, role=c["role"])
-        fallback["VERBAL"].append(GenQuestion("VERBAL", tier, txt, ref, kps, comp))
-    for tier, txt, comp in _resume_technical(c):
-        ref, kps = build_reference_answer(txt, skill=comp.split(" - ")[-1], role=c["role"])
+    for tier, txt, comp, ref, kps in _experience_templates(c):
+        fallback["EXPERIENCE_PROJECT"].append(GenQuestion("EXPERIENCE_PROJECT", tier, txt, ref, kps, comp))
+    for tier, txt, comp, ref, kps in _resume_technical(c):
         fallback["TECHNICAL"].append(GenQuestion("TECHNICAL", tier, txt, ref, kps, comp))
     for q in bank:
         cat = bank_category(q)
@@ -322,9 +533,10 @@ def build_question_set(ctx, s: Session, sess: InterviewSession, *, job_id: str,
             coding_spec=getattr(q, "coding_spec", None) if cat == "CODING" else None,
             language=getattr(q, "programming_language", None) if cat == "CODING" else None,
             source="BANK", bank_question_id=q.id))
-    for tier, txt, comp in _scenario_templates(c):
-        ref, kps = build_reference_answer(txt, skill=comp, role=c["role"])
+    for tier, txt, comp, ref, kps in _scenario_templates(c):
         fallback["SCENARIO"].append(GenQuestion("SCENARIO", tier, txt, ref, kps, comp))
+    for tier, txt, comp, ref, kps in _problem_solving_templates(c):
+        fallback["PROBLEM_SOLVING"].append(GenQuestion("PROBLEM_SOLVING", tier, txt, ref, kps, comp))
 
     # ---- fill each category to its count, honouring the difficulty plan (AI first, then fallback)
     out: list[GenQuestion] = []
@@ -341,7 +553,7 @@ def build_question_set(ctx, s: Session, sess: InterviewSession, *, job_id: str,
         picked.sort(key=lambda q: TIERS.index(q.difficulty) if q.difficulty in TIERS else 1)
         out.extend(picked)
     if len(out) < MIN_QUESTIONS:  # tiny banks: top up from any remaining fallback question
-        for cat in ("TECHNICAL", "SCENARIO", "VERBAL"):
+        for cat in ("TECHNICAL", "SCENARIO", "PROBLEM_SOLVING", "EXPERIENCE_PROJECT"):
             for q in fallback[cat]:
                 if len(out) >= MIN_QUESTIONS:
                     break
@@ -375,14 +587,20 @@ def persist_question_set(s: Session, sess: InterviewSession, questions: list[Gen
 
 
 def section_of(row: SessionQuestionSet) -> str:
+    """One of the 5 sections for any row - new, legacy (VERBAL) or Common Question Bank (no category)."""
+    if (getattr(row, "question_mode", "VERBAL") or "VERBAL") == "CODING":
+        return "CODING"
     cat = (getattr(row, "question_category", None) or "").upper()
     if cat in CATEGORIES:
         return cat
-    if (getattr(row, "question_mode", "VERBAL") or "VERBAL") == "CODING":
-        return "CODING"
+    if cat in LEGACY_CATEGORY_MAP:
+        return LEGACY_CATEGORY_MAP[cat]
     comp = (row.competency or "").lower()
+    if any(c in comp for c in _PROBLEM_CATS):
+        return "PROBLEM_SOLVING"
+    if any(c in comp for c in _PROJECT_CATS) or (row.source_type or "").startswith(("CANDIDATE_SPECIFIC",
+                                                                                   "RECRUITER_CUSTOM")):
+        return "EXPERIENCE_PROJECT"
     if any(c in comp for c in _SCENARIO_CATS) or (row.source_type or "") == "COMMON_PRACTICAL":
         return "SCENARIO"
-    if (row.source_type or "").startswith("CANDIDATE_SPECIFIC"):
-        return "VERBAL"
     return "TECHNICAL"

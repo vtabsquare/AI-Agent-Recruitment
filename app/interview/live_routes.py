@@ -264,6 +264,19 @@ def register_live_interview_routes(
         return await _call(session_id, lambda s, sess, svc: svc.select_questions(
             s, sess, question_ids=[str(x) for x in qids], actor=info.subject_email))
 
+    @app.post("/api/interviews/{session_id}/live/questions/custom")
+    async def live_add_custom_question(session_id: str, request: Request):
+        """Section 6B manual conducting: recruiter adds a custom question (recruiter token only)."""
+        try:
+            _, info = _need(request, session_id, "recruiter")
+        except _Denied:
+            return _forbidden()
+        body = await _json(request)
+        return await _call(session_id, lambda s, sess, svc: svc.add_custom_question(
+            s, sess, text=str(body.get("text") or ""), section=str(body.get("section") or "TECHNICAL"),
+            difficulty=str(body.get("difficulty") or "INTERMEDIATE"),
+            expected_answer=str(body.get("expected_answer") or ""), actor=info.subject_email))
+
     @app.post("/api/interviews/{session_id}/live/answers/{answer_id}/review")
     async def live_review(session_id: str, answer_id: str, request: Request):
         try:

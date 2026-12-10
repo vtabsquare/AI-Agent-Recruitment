@@ -1,0 +1,35 @@
+{# Review Update Part 1 / Section 2: short, story-based candidate summary (15-30 second read).
+   Expects ``brief`` from app.scheduling.candidate_brief.get_candidate_brief(). Priority order follows the
+   Evaluation Priority Table: Technical Skills > Work Experience > Projects > Problem-Solving.
+   Education is intentionally NOT shown here. #}
+{% if brief %}
+<div class="cand-summary-card" id="candidate-summary" style="margin:0 0 16px 0; padding:14px 16px; border-radius:10px; background:#ffffff; border:1px solid #c7d2fe; border-left:4px solid #4f46e5; box-shadow:0 1px 3px rgba(15,23,42,.05); font-size:14px; line-height:1.55; color:#0f172a;">
+  <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">
+    <strong style="font-size:15px; color:#312e81;">Candidate Summary &middot; {{ brief.name }}</strong>
+    <span style="font-size:11px; color:#64748b;">{{ 'AI-generated' if brief.summary_source == 'AI' else 'Auto-generated from the resume' }} &middot; ~30 sec read</span>
+  </div>
+  {% if brief.headline %}<div class="cs-headline" style="margin-top:4px; font-size:13px; font-weight:600; color:#4338ca;">{{ brief.headline }}</div>{% endif %}
+  <p class="cs-story" style="margin:8px 0 10px 0;">{{ brief.story or brief.summary }}</p>
+  {% set secs = brief.story_sections or [] %}
+  {% if secs %}
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px 14px;">
+    {% for sec in secs %}{% if sec['items'] %}
+      <div class="cs-section" data-key="{{ sec.key }}">
+        <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:.4px; color:#475569; font-weight:700;">
+          {{ sec.label }}
+          <span style="margin-left:4px; padding:1px 6px; border-radius:999px; font-size:10px; letter-spacing:0; text-transform:none; {% if sec.priority == 'Very High' %}background:#4f46e5; color:#fff;{% else %}background:#e0e7ff; color:#3730a3;{% endif %}">{{ sec.priority }}</span>
+        </div>
+        {% if sec.key == 'technical_skills' %}
+          <div style="margin-top:4px;">{% for x in sec['items'] %}<span style="display:inline-block; margin:2px 4px 2px 0; padding:2px 8px; border-radius:6px; background:#eef2ff; color:#3730a3; font-size:12.5px;">{{ x }}</span>{% endfor %}</div>
+        {% else %}
+          <ul style="margin:4px 0 0 0; padding-left:18px; font-size:13px;">{% for x in sec['items'] %}<li>{{ x }}</li>{% endfor %}</ul>
+        {% endif %}
+      </div>
+    {% endif %}{% endfor %}
+  </div>
+  {% endif %}
+  {% if brief.role_relevance %}
+    <div class="cs-relevance" style="margin-top:10px; padding:8px 10px; border-radius:6px; background:#f0fdf4; border:1px solid #bbf7d0; font-size:13px;"><strong>Role relevance ({{ brief.role }}):</strong> {{ brief.role_relevance }}</div>
+  {% endif %}
+</div>
+{% endif %}

@@ -6,11 +6,6 @@
   <title>Recruiters Screen 1 – Live Interview &amp; Scoring</title>
   {% include "_live_common.html" %}
   <style>
-    .gen-q{font-size:16px;font-weight:700;line-height:1.45;margin:10px 0}
-    .nav{display:flex;align-items:center;gap:8px}
-    .launch-row{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-top:12px}
-    .btn-launch{background:var(--orange);color:#fff;font-size:16px;padding:14px 28px;border-radius:10px;box-shadow:0 4px 14px rgba(234,88,12,.35)}
-    .btn-launch:hover:not(:disabled){background:var(--orange2)}
     .score-big{font-size:34px;font-weight:800}
     .kv{display:grid;grid-template-columns:150px 1fr;gap:8px 12px;align-items:center;margin:12px 0}
     .kv .k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.5px;font-weight:700}
@@ -18,8 +13,40 @@
     .hist{border-top:1px solid var(--line);padding:10px 0}
     .hist summary{cursor:pointer;display:flex;justify-content:space-between;gap:8px;list-style:none}
     .alerts{max-height:90px;overflow:auto;font-size:12px}
-    details.ref{margin-top:8px}
-    details.ref summary{cursor:pointer;color:var(--blue);font-size:12px;font-weight:700}
+    /* ---- Review Update Part 1 / Section 3: single-page question list ---- */
+    .qtoolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:#f8fafc;position:sticky;top:0;z-index:5}
+    .qtoolbar .sec-jump{white-space:nowrap;display:inline-block;margin:2px 0;border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;color:#0f172a;text-decoration:none}
+    .qtoolbar .sec-jump:hover{background:#eef2ff}
+    .selbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:8px 16px;border-bottom:1px solid var(--line);background:#fffbeb;font-size:13px}
+    .qsec{padding:4px 16px 10px}
+    .qsec-h{display:flex;justify-content:space-between;align-items:center;margin:14px 0 8px;padding-bottom:6px;border-bottom:2px solid #0f172a;font-size:14px;font-weight:800;color:#0f172a}
+    .qsec-h .cnt{font-size:12px;font-weight:600;color:var(--muted)}
+    .qcard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 10px;background:#fff;transition:border-color .15s,box-shadow .15s}
+    .qcard.is-checked{border-color:#f59e0b;box-shadow:0 0 0 2px rgba(245,158,11,.18)}
+    .qcard.is-active{border-color:var(--orange);box-shadow:0 0 0 2px rgba(234,88,12,.25);background:#fffaf5}
+    .qcard.is-answered{background:#f8fafc}
+    .qhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+    .qhead label{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;font-size:14px}
+    .qhead input[type=checkbox]{width:18px;height:18px;accent-color:#f59e0b;cursor:pointer}
+    .qmeta{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+    .qtext{font-size:15px;line-height:1.5;margin:8px 0 6px;color:#0f172a;white-space:pre-wrap}
+    .st.EXPIRED{background:#fee2e2;color:#991b1b}
+    .st.ACTIVE{background:#ffedd5;color:#9a3412}
+    details.ref{margin-top:8px;background:#f8fafc;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:8px;padding:8px 12px}
+    details.ref summary{cursor:pointer;color:var(--blue);font-size:12.5px;font-weight:700;list-style:none;user-select:none}
+    details.ref summary::-webkit-details-marker{display:none}
+    .ref-body{margin-top:8px;font-size:13px;line-height:1.55;color:#1e293b}
+    .ref-body ol,.ref-body ul{margin:4px 0 6px 18px;padding:0}
+    .ref-body .kc{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border-radius:6px;background:#e0e7ff;color:#3730a3;font-size:11.5px}
+    .ref-body pre{background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;overflow:auto;font-size:12px}
+    .qactions{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+    .btn-launch{background:var(--orange);color:#fff;font-size:14px;padding:9px 18px;border-radius:9px;box-shadow:0 3px 10px rgba(234,88,12,.3)}
+    .btn-launch:hover:not(:disabled){background:var(--orange2)}
+    .qtimer{display:inline-flex;align-items:center;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;background:#fff7ed;color:#9a3412;border:1px solid #fdba74;font-variant-numeric:tabular-nums}
+    .custom-q{margin:6px 16px 16px;border:1px dashed #94a3b8;border-radius:10px;padding:8px 12px;background:#fcfcfd}
+    .custom-q summary{cursor:pointer;font-weight:700;font-size:13px;color:#0f172a}
+    .custom-q textarea,.custom-q select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;font:inherit;font-size:13px;margin-top:6px}
+    .custom-q .row{display:flex;gap:8px}.custom-q .row>*{flex:1}
   </style>
 </head>
 <body>
@@ -54,39 +81,39 @@
           <button class="ctl" id="ctlHand">✋ Raise Hand</button>
         </div>
 
-        <div class="card">
-          <h3><span>Generated question</span>
-            <span class="nav">
-              <button class="btn btn-ghost btn-sm qtab on" data-qfilter="ALL" style="padding:4px 8px;">All</button>
-              <button class="btn btn-ghost btn-sm qtab" data-qfilter="VERBAL" style="padding:4px 8px;">1 · Verbal</button>
-              <button class="btn btn-ghost btn-sm qtab" data-qfilter="TECHNICAL" style="padding:4px 8px;">2 · Technical</button>
-              <button class="btn btn-ghost btn-sm qtab" data-qfilter="SCENARIO" style="padding:4px 8px;">3 · Scenario</button>
-              <button class="btn btn-ghost btn-sm qtab" data-qfilter="CODING" style="padding:4px 8px;">4 · Coding</button>
-              <select id="diffFilter" class="btn btn-ghost btn-sm" style="padding:3px 6px;" title="Filter by difficulty">
-                <option value="ALL">All levels</option><option value="BASIC">Basic</option>
-                <option value="INTERMEDIATE">Intermediate</option><option value="ADVANCED">Advanced</option></select>
-              <button class="btn btn-ghost btn-sm" id="prevBtn">◀ Prev</button>
-              <span class="small muted" id="navPos"></span>
-              <button class="btn btn-ghost btn-sm" id="nextBtn">Next ▶</button></span></h3>
-          <div class="body">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <div><span class="tag" id="gType" style="background:#0f172a;color:#fff;"></span> <span class="tag" id="gNum"></span> <span class="tag" id="gDiff"></span>
-                <span class="tag" id="gCat" style="background:#fff7ed;color:#9a3412"></span> <span class="tag" id="gLang" style="display:none;background:#ecfeff;color:#155e75"></span> <span class="st" id="gStatus"></span></div>
-              <span id="gTimer" class="pill" style="display:none;background:#fff7ed;color:#9a3412;border:1px solid #fdba74;"></span>
-            </div>
-            <div class="gen-q" id="gText"></div>
-            <div id="gCodingMeta" style="display:none;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;margin-bottom:8px;"></div>
-            <details class="ref" open style="background:#f8fafc;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:8px;padding:10px 12px;margin-top:10px;">
-              <summary id="gRefTitle">Reference Answer (Recruiter Evaluation Guide)</summary>
-              <div class="small" id="gRef" style="margin-top:6px;line-height:1.55;color:#1e293b;"></div>
-              <pre id="gRefCode" style="display:none;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;overflow:auto;font-size:12px;margin-top:8px;"></pre>
-              <ul class="small" id="gKps" style="margin:6px 0 0 18px;color:#475569;"></ul>
-            </details>
-            <div class="launch-row">
-              <span class="small muted" id="launchMsg"></span>
-              <button class="btn btn-launch" id="launchBtn">🚀 Launch Button</button>
-            </div>
+        <!-- Single-page interactive question list: all sections visible; checking a box never launches. -->
+        <div class="card" id="questionPanel">
+          <h3><span>Interview Questions</span><span class="small muted" id="qSummary"></span></h3>
+          <div class="qtoolbar">
+            <span class="small muted" style="font-weight:700;">Jump to:</span>
+            <span id="secJump"></span>
+            <select id="diffFilter" class="btn btn-ghost btn-sm" style="padding:3px 6px;margin-left:auto;" title="Filter by difficulty">
+              <option value="ALL">All levels</option><option value="BASIC">Basic</option>
+              <option value="INTERMEDIATE">Intermediate</option><option value="ADVANCED">Advanced</option></select>
           </div>
+          <div class="selbar" id="selBar">
+            <span id="selInfo">Tick a question to select it. Selecting never sends it – use <b>Launch Question</b>.</span>
+            <span style="display:flex;gap:6px;">
+              <button class="btn btn-ghost btn-sm" id="clearSel">Clear selection</button>
+              <button class="btn btn-launch btn-sm" id="launchSelected" disabled>Launch Selected Question</button>
+            </span>
+          </div>
+          <div id="qList"><div class="qsec"><span class="muted small">Loading questions…</span></div></div>
+          <details class="custom-q" id="customQ">
+            <summary>+ Add your own question (manual interview)</summary>
+            <textarea id="cqText" rows="3" placeholder="Type the full question you want to ask the candidate"></textarea>
+            <div class="row">
+              <select id="cqSection">
+                <option value="TECHNICAL">Technical Questions</option>
+                <option value="SCENARIO">Scenario-Based Questions</option>
+                <option value="EXPERIENCE_PROJECT">Previous Work Experience / Project-Based</option>
+                <option value="PROBLEM_SOLVING">Problem-Solving Questions</option>
+              </select>
+              <select id="cqDiff"><option value="BASIC">Basic</option><option value="INTERMEDIATE" selected>Intermediate</option><option value="ADVANCED">Advanced</option></select>
+            </div>
+            <textarea id="cqAnswer" rows="3" placeholder="Expected answer (optional, recruiter-only – one point per line). Left empty, a guide is generated."></textarea>
+            <div style="margin-top:8px;text-align:right;"><button class="btn btn-dark btn-sm" id="cqAdd">Add Question</button></div>
+          </details>
         </div>
       </div>
 
@@ -119,17 +146,31 @@
 (function () {
   const L = window.LIVE, $ = (id) => document.getElementById(id), esc = L.esc;
   let state = {{ state_json|safe }};
-  let idx = 0, jitsiApi = null, currentQid = null, qFilter = "ALL", gTimerId = null, gOffsetMs = 0;
-  function fmtTimer(sec, isCoding) {  // mm:ss for every section (3:00 verbal / 15:00 coding)
+  let jitsiApi = null, currentQid = null, gTimerId = null, gOffsetMs = 0, dFilter = "ALL";
+  // 5 required sections, in display order (legacy VERBAL rows arrive as EXPERIENCE_PROJECT from the server)
+  const SECTIONS = [
+    ["TECHNICAL", "Technical Questions"],
+    ["SCENARIO", "Scenario-Based Questions"],
+    ["EXPERIENCE_PROJECT", "Previous Work Experience / Project-Based Questions"],
+    ["CODING", "Coding Questions"],
+    ["PROBLEM_SOLVING", "Problem-Solving Questions"],
+  ];
+  const DIFF_LABEL = { BASIC: "Basic", INTERMEDIATE: "Intermediate", ADVANCED: "Advanced" };
+  const selKey = "vtab-qsel-" + {{ session_id|tojson }};
+  const selected = new Set(JSON.parse(sessionStorage.getItem(selKey) || "[]"));
+  const openRefs = new Set();  // expected answers stay collapsed unless the recruiter opens them
+  function saveSel() { sessionStorage.setItem(selKey, JSON.stringify([...selected])); }
+
+  function fmtTimer(sec) {  // mm:ss for every section (3:00 verbal / 15:00 coding)
     const m = Math.floor(sec / 60), s = sec % 60;
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
-  function updateRecruiterTimer(q) {
+  function updateRecruiterTimer() {
     clearInterval(gTimerId);
-    const pill = $("gTimer"), active = state.active_question;
-    if (!q || !active || active.question_id !== q.question_id || !active.expires_at) { pill.style.display = "none"; return; }
+    const active = state.active_question;
+    const pill = active ? document.getElementById("qt-" + active.question_id) : null;
+    if (!pill || !active.expires_at) return;
     pill.style.display = "inline-flex";
-    const isCoding = active.question_mode === "CODING";
     if (active.server_now) gOffsetMs = Date.parse(active.server_now) - Date.now();
     const expMs = Date.parse(active.expires_at);
     const tick = () => {
@@ -138,9 +179,10 @@
         pill.style.background = "#fee2e2"; pill.style.color = "#991b1b";
         pill.textContent = "⏱ 00:00 (Expired)";
         clearInterval(gTimerId);
+        const q = byId(active.question_id); if (q && !q.answer) paintStatus(q);
       } else {
         pill.style.background = "#fff7ed"; pill.style.color = "#9a3412";
-        pill.textContent = `⏱ ${fmtTimer(rem, isCoding)}`;
+        pill.textContent = `⏱ ${fmtTimer(rem)}`;
       }
     };
     tick();
@@ -148,20 +190,168 @@
   }
 
   function byId(qid) { return (state.questions || []).find((q) => q.question_id === qid); }
+  function secOf(q) {
+    const s = (q.section || "").toUpperCase();
+    if ((q.question_mode || "VERBAL") === "CODING") return "CODING";
+    if (s === "VERBAL") return "EXPERIENCE_PROJECT";
+    return SECTIONS.some(([k]) => k === s) ? s : "TECHNICAL";
+  }
   function visibleQs() {
     return (state.questions || []).filter((q) => q.is_selected !== false
-      && (qFilter === "ALL" || secOf(q) === qFilter)
       && (dFilter === "ALL" || (q.difficulty || "").toUpperCase() === dFilter));
   }
-  function secOf(q) { return q.section || ((q.question_mode || "VERBAL") === "CODING" ? "CODING" : "VERBAL"); }
-  let dFilter = "ALL";
-  $("diffFilter").onchange = (ev) => { dFilter = ev.target.value; idx = 0; renderGenerated(); };
-  function firstPending() { const qs = visibleQs(); const i = qs.findIndex((q) => q.live_status === "PENDING"); return i < 0 ? 0 : i; }
-  document.querySelectorAll("[data-qfilter]").forEach((b) => b.onclick = () => {
-    qFilter = b.dataset.qfilter;
-    document.querySelectorAll("[data-qfilter]").forEach((x) => { x.style.background = x === b ? "#0f172a" : "#fff"; x.style.color = x === b ? "#fff" : "#0f172a"; });
-    idx = 0; renderGenerated();
+  function isActive(q) { return !!(state.active_question && state.active_question.question_id === q.question_id); }
+  function isExpired(q) {
+    const exp = q.expires_at || (isActive(q) ? state.active_question.expires_at : null);
+    return !!(exp && Date.parse(exp) <= Date.now() + gOffsetMs);
+  }
+  function statusOf(q) {
+    if (q.live_status === "COMPLETED") return ["COMPLETED", "Answered ✓"];
+    if (q.answer || q.live_status === "ANSWERED") return ["ANSWERED", "Answered"];
+    if (q.live_status === "LAUNCHED" || q.launched_at) {
+      if (isExpired(q)) return ["EXPIRED", "Expired"];
+      return isActive(q) ? ["ACTIVE", "Active / Launched"] : ["LAUNCHED", "Launched"];
+    }
+    return ["PENDING", "Pending"];
+  }
+  function canLaunch(q) { return state.meeting_status !== "LIVE_ENDED" && !q.answer; }
+
+  // ---- expected answer (recruiter-only): steps, example, why, key concepts, evaluation points, code
+  function refHtml(q) {
+    const isCoding = q.question_mode === "CODING", c = q.coding || {};
+    const lines = String((isCoding ? (c.explanation || q.reference_answer) : q.reference_answer) || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
+    const steps = [], bullets = []; let why = "", example = "", concepts = [];
+    lines.forEach((ln) => {
+      const m = ln.match(/^step\s*\d+\s*[:.\-–]\s*(.*)$/i);
+      if (m) steps.push(m[1]);
+      else if (/^why this is correct\s*:/i.test(ln)) why = ln.replace(/^why this is correct\s*:\s*/i, "");
+      else if (/^example\s*:/i.test(ln)) example = ln.replace(/^example\s*:\s*/i, "");
+      else if (/^key concepts\s*:/i.test(ln)) concepts = ln.replace(/^key concepts\s*:\s*/i, "").split(/\s*,\s*/).filter(Boolean);
+      else bullets.push(ln.replace(/^[-•*]\s*/, ""));
+    });
+    let h = "";
+    if (steps.length) h += `<div><b>Step-by-step approach</b></div><ol>${steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`;
+    if (bullets.length) h += `<ul>${bullets.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>`;
+    if (example) h += `<div><b>Example:</b> ${esc(example)}</div>`;
+    if (why) h += `<div style="margin-top:4px"><b>Why it is correct:</b> ${esc(why)}</div>`;
+    if (concepts.length) h += `<div style="margin-top:4px"><b>Key concepts:</b> ${concepts.map((k) => `<span class="kc">${esc(k)}</span>`).join("")}</div>`;
+    if (isCoding && c.reference_code) h += `<div style="margin-top:6px"><b>Reference solution</b></div><pre>${esc(c.reference_code)}</pre>`;
+    const evalPts = isCoding && (c.evaluation_criteria || []).length ? c.evaluation_criteria : (q.expected_key_points || []);
+    if (evalPts.length) h += `<div style="margin-top:6px"><b>Key evaluation points</b></div><ul>${evalPts.map((k) => `<li>${esc(k)}</li>`).join("")}</ul>`;
+    if (isCoding && (c.test_cases || []).length) h += `<div class="small muted">${c.test_cases.length} test case(s) run in the sandbox.</div>`;
+    return h || `<span class="muted">No expected answer stored for this question.</span>`;
+  }
+
+  function cardHtml(q) {
+    const isCoding = q.question_mode === "CODING", c = q.coding || {};
+    const [stKey, stLabel] = statusOf(q), active = isActive(q), checked = selected.has(q.question_id);
+    const diff = (q.difficulty || "INTERMEDIATE").toUpperCase();
+    const open = openRefs.has(q.question_id);
+    const launchLabel = active || q.launched_at ? "Re-push to Candidate" : "Launch Question";
+    const msg = state.meeting_status === "LIVE_ENDED" ? "Interview has ended." : q.answer ? "Candidate has answered."
+      : active ? "Live on the Candidate Screen." : "";
+    return `<div class="qcard${checked ? " is-checked" : ""}${active ? " is-active" : ""}${q.answer ? " is-answered" : ""}" id="qc-${esc(q.question_id)}" data-qid="${esc(q.question_id)}">
+      <div class="qhead">
+        <label><input type="checkbox" data-sel="${esc(q.question_id)}" ${checked ? "checked" : ""} aria-label="Select question ${esc(q.order_index)}">
+          <span>Question ${esc(q.order_index)} – ${esc(DIFF_LABEL[diff] || diff)}</span></label>
+        <span class="qmeta">
+          <span class="tag ${esc(diff)}">${esc(DIFF_LABEL[diff] || diff)}</span>
+          ${isCoding && q.programming_language ? `<span class="tag" style="background:#ecfeff;color:#155e75">${esc(q.programming_language)}</span>` : ""}
+          ${q.source_type === "RECRUITER_CUSTOM" ? `<span class="tag" style="background:#fef3c7;color:#92400e">Custom</span>` : ""}
+          <span class="st ${esc(stKey)}" id="qs-${esc(q.question_id)}">${esc(stLabel)}</span>
+          <span class="qtimer" id="qt-${esc(q.question_id)}" style="display:none"></span>
+        </span>
+      </div>
+      <div class="qtext">${esc(q.prompt)}</div>
+      ${isCoding ? `<div class="small" style="background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:8px 10px;">
+        ${c.expected_input ? `<div><b>Expected Input:</b> ${esc(c.expected_input)}</div>` : ""}
+        ${c.expected_output ? `<div><b>Expected Output:</b> ${esc(c.expected_output)}</div>` : ""}
+        ${c.constraints ? `<div><b>Constraints:</b> ${esc(c.constraints)}</div>` : ""}</div>` : ""}
+      <details class="ref" data-ref="${esc(q.question_id)}"${open ? " open" : ""}>
+        <summary>${open ? "▲ Hide Expected Answer" : "▼ View Expected Answer"}</summary>
+        <div class="ref-body">${open ? refHtml(q) : ""}</div>
+      </details>
+      <div class="qactions">
+        <span class="small muted">${esc(msg)}</span>
+        <button class="btn btn-launch" data-launch="${esc(q.question_id)}" ${canLaunch(q) ? "" : "disabled"}>${esc(launchLabel)}</button>
+      </div>
+    </div>`;
+  }
+
+  function renderList() {
+    const qs = visibleQs(), all = state.questions || [];
+    const hidden = all.filter((q) => q.is_selected === false).length;
+    const answered = all.filter((q) => q.answer).length;
+    $("qSummary").textContent = `${all.length} questions · ${answered} answered${hidden ? ` · ${hidden} hidden by Question Checklist` : ""}`;
+    const groups = SECTIONS.map(([key, label], i) => ({ key, label: `${i + 1}. ${label}`, qs: qs.filter((q) => secOf(q) === key) }));
+    $("secJump").innerHTML = groups.map((g) => `<a class="sec-jump" href="#sec-${g.key}">${esc(g.label.replace(/ Questions$/, ""))} (${g.qs.length})</a>`).join(" ");
+    $("qList").innerHTML = groups.map((g) => `<div class="qsec" id="sec-${g.key}">
+        <div class="qsec-h"><span>${esc(g.label)}</span><span class="cnt">${g.qs.length} question${g.qs.length === 1 ? "" : "s"}</span></div>
+        ${g.qs.length ? g.qs.map(cardHtml).join("") : `<div class="muted small" style="padding:4px 2px 8px">No questions in this section${dFilter !== "ALL" ? " for this level" : ""}.</div>`}
+      </div>`).join("");
+    renderSelBar();
+    updateRecruiterTimer();
+  }
+  function paintStatus(q) {
+    const el = document.getElementById("qs-" + q.question_id); if (!el) return;
+    const [k, label] = statusOf(q); el.className = "st " + k; el.textContent = label;
+  }
+  function renderSelBar() {
+    const ids = [...selected].filter((id) => byId(id));
+    const one = ids.length === 1 ? byId(ids[0]) : null;
+    $("launchSelected").disabled = !(one && canLaunch(one));
+    $("selInfo").innerHTML = !ids.length ? "Tick a question to select it. Selecting never sends it – use <b>Launch Question</b>."
+      : ids.length === 1 ? `Selected: <b>Question ${esc(one.order_index)}</b> – click <b>Launch Selected Question</b> to send only this question.`
+      : `${ids.length} questions selected – launch them one at a time with each card's <b>Launch Question</b> button.`;
+  }
+
+  // ---- delegated interactions (checkbox = select only; launch = explicit button)
+  $("qList").addEventListener("change", (ev) => {
+    const cb = ev.target.closest("input[data-sel]"); if (!cb) return;
+    const id = cb.dataset.sel;
+    if (cb.checked) selected.add(id); else selected.delete(id);
+    saveSel();
+    const card = document.getElementById("qc-" + id); if (card) card.classList.toggle("is-checked", cb.checked);
+    renderSelBar();
   });
+  $("qList").addEventListener("toggle", (ev) => {
+    const d = ev.target; if (!d.matches || !d.matches("details.ref")) return;
+    const id = d.dataset.ref, q = byId(id);
+    if (d.open) { openRefs.add(id); const body = d.querySelector(".ref-body"); if (q && body && !body.innerHTML) body.innerHTML = refHtml(q); }
+    else openRefs.delete(id);
+    d.querySelector("summary").textContent = d.open ? "▲ Hide Expected Answer" : "▼ View Expected Answer";
+  }, true);
+  async function launch(qid, btn) {
+    if (!qid) return;
+    if (btn) btn.disabled = true;
+    try { await L.api(`/questions/${encodeURIComponent(qid)}/launch`, { method: "POST" }); }
+    catch (e) { L.toast(e.message); renderList(); }
+  }
+  $("qList").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-launch]"); if (b) launch(b.dataset.launch, b);
+  });
+  $("launchSelected").onclick = () => { const ids = [...selected].filter((id) => byId(id)); if (ids.length === 1) launch(ids[0], $("launchSelected")); };
+  $("clearSel").onclick = () => { selected.clear(); saveSel(); renderList(); };
+  $("diffFilter").onchange = (ev) => { dFilter = ev.target.value; renderList(); };
+  $("cqAdd").onclick = async () => {
+    const text = $("cqText").value.trim();
+    if (text.length < 10) { L.toast("Please type the full question."); return; }
+    $("cqAdd").disabled = true;
+    try {
+      const res = await L.api("/questions/custom", { method: "POST", body: {
+        text, section: $("cqSection").value, difficulty: $("cqDiff").value, expected_answer: $("cqAnswer").value } });
+      addQuestion(res.question);
+      $("cqText").value = ""; $("cqAnswer").value = "";
+      L.toast(`Question ${res.question.order_index} added – click Launch Question when you are ready.`);
+      const el = document.getElementById("qc-" + res.question.question_id); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    } catch (e) { L.toast(e.message); }
+    finally { $("cqAdd").disabled = false; }
+  };
+  function addQuestion(q) {
+    if (!q || byId(q.question_id)) return;
+    state.questions = (state.questions || []).concat([q]);
+    renderList();
+  }
 
   function renderHeader() {
     $("meta").innerHTML = `Candidate: <b>${esc(state.candidate_name)}</b> · ${esc(state.job_title)} · Session ${esc(state.session_id)}`;
@@ -169,48 +359,7 @@
     $("tabCount").textContent = state.tab_switch_count ? `⚠ ${state.tab_switch_count} tab switch${state.tab_switch_count > 1 ? "es" : ""}` : "";
     const ended = state.meeting_status === "LIVE_ENDED";
     $("endBtn").disabled = ended; $("endBtn").textContent = ended ? "Interview Ended" : "End Interview";
-  }
-
-  function renderGenerated() {
-    const qs = visibleQs();
-    if (!qs.length) { $("gText").textContent = "No questions in this section."; $("launchBtn").disabled = true; $("navPos").textContent = "0 / 0"; return; }
-    idx = Math.max(0, Math.min(idx, qs.length - 1));
-    const q = qs[idx], isCoding = q.question_mode === "CODING", c = q.coding || {};
-    $("navPos").textContent = `${idx + 1} / ${qs.length}`;
-    $("gType").textContent = (q.section_label || (isCoding ? "Coding Questions" : "Verbal Questions")).toUpperCase();
-    $("gType").style.background = isCoding ? "#155e75" : "#0f172a";
-    $("gNum").textContent = `Q${q.order_index}`;
-    $("gDiff").textContent = q.difficulty; $("gDiff").className = "tag " + q.difficulty;
-    $("gCat").textContent = q.category;
-    if (isCoding && q.programming_language) { $("gLang").style.display = "inline-block"; $("gLang").textContent = q.programming_language; }
-    else { $("gLang").style.display = "none"; }
-    $("gStatus").textContent = q.live_status; $("gStatus").className = "st " + q.live_status;
-    $("gText").textContent = q.prompt;
-    if (isCoding) {
-      $("gCodingMeta").style.display = "block";
-      $("gCodingMeta").innerHTML =
-        (c.expected_input ? `<div><b>Expected Input:</b> ${esc(c.expected_input)}</div>` : "") +
-        (c.expected_output ? `<div><b>Expected Output:</b> ${esc(c.expected_output)}</div>` : "") +
-        (c.constraints ? `<div><b>Constraints:</b> ${esc(c.constraints)}</div>` : "");
-      $("gRefTitle").textContent = "AI Reference Solution & Evaluation Criteria (Recruiter Only)";
-      $("gRef").textContent = c.explanation || q.reference_answer || "—";
-      $("gRefCode").style.display = c.reference_code ? "block" : "none";
-      $("gRefCode").textContent = c.reference_code || "";
-    } else {
-      $("gCodingMeta").style.display = "none";
-      $("gRefTitle").textContent = "Reference Answer (Recruiter Evaluation Guide)";
-      $("gRef").textContent = q.reference_answer || "—";
-      $("gRefCode").style.display = "none";
-    }
-    $("gKps").innerHTML = (q.expected_key_points || []).map((k) => `<li>${esc(k)}</li>`).join("");
-    const ended = state.meeting_status === "LIVE_ENDED", answered = !!q.answer;
-    const isActive = state.active_question && state.active_question.question_id === q.question_id;
-    $("launchBtn").disabled = ended || answered;
-    $("launchBtn").textContent = isActive ? "🔁 Re-push to Candidate" : "🚀 Launch Button";
-    $("launchMsg").textContent = ended ? "Interview has ended." : answered ? "Candidate has already answered this question."
-      : isActive ? "This question is live on the Candidate Screen." : "";
-    $("prevBtn").disabled = idx === 0; $("nextBtn").disabled = idx >= qs.length - 1;
-    updateRecruiterTimer(q);
+    $("cqAdd").disabled = ended;
   }
 
   function scoreBlock(a, q) {
@@ -270,23 +419,16 @@
     box.insertAdjacentHTML("afterbegin", `<div style="padding:4px 0;border-bottom:1px dashed var(--line)">${html}</div>`);
   }
 
-  function render() { renderHeader(); renderGenerated(); renderScores(); }
+  function render() { renderHeader(); renderList(); renderScores(); }
 
   // ------------------------------------------------------------- actions
-  $("prevBtn").onclick = () => { idx--; renderGenerated(); };
-  $("nextBtn").onclick = () => { idx++; renderGenerated(); };
-  $("launchBtn").onclick = async () => {
-    const q = visibleQs()[idx]; if (!q) return;
-    $("launchBtn").disabled = true;
-    try { await L.api(`/questions/${encodeURIComponent(q.question_id)}/launch`, { method: "POST" }); }
-    catch (e) { L.toast(e.message); renderGenerated(); }
-  };
   function closeAndRedirect() {
     window.__vtabInterviewEnded = true;
     try { jitsiApi && jitsiApi.executeCommand("hangup"); } catch (e) {}
     L.disposeJitsi($("jitsi"));
     $("jitsi").innerHTML = `<div class="ph"><b>Live Ended</b><span>The meeting has been closed. Redirecting to dashboard…</span></div>`;
-    $("launchBtn").disabled = true; $("endBtn").disabled = true;
+    document.querySelectorAll("button[data-launch]").forEach((b) => { b.disabled = true; });
+    $("launchSelected").disabled = true; $("endBtn").disabled = true;
     const target = state.application_id ? `/dashboard/${encodeURIComponent(state.application_id)}` : "/dashboard";
     setTimeout(() => { window.location.href = target; }, 700);
   }
@@ -308,9 +450,9 @@
       render();
     } else if (type === "QUESTION_LAUNCHED") {
       state.active_question = d; currentQid = d.question_id;
-      if (q && q.live_status === "PENDING") q.live_status = "LAUNCHED";
+      if (q) { if (q.live_status === "PENDING") q.live_status = "LAUNCHED"; q.launched_at = d.launched_at; q.expires_at = d.expires_at; }
       if (state.meeting_status === "SCHEDULED") state.meeting_status = "LIVE";
-      render(); L.toast(`Q${d.order_index} pushed to the Candidate Screen`);
+      render(); L.toast(`Question ${d.order_index} sent to the Candidate Screen`);
     } else if (type === "ANSWER_SUBMITTED" || type === "ANSWER_EVALUATED" || type === "ANSWER_REVIEWED") {
       if (q) {
         q.answer = Object.assign(q.answer || {}, d);
@@ -318,11 +460,12 @@
       }
       if (type !== "ANSWER_REVIEWED") currentQid = d.question_id;
       if (d.total_score !== undefined) state.scores = Object.assign(state.scores || {}, d);
-      if (type === "ANSWER_SUBMITTED") L.toast(`Candidate submitted an answer for Q${d.order_index}`);
-      if (type === "ANSWER_EVALUATED") { idx = firstPending(); }
+      if (type === "ANSWER_SUBMITTED") L.toast(`Candidate submitted an answer for Question ${d.order_index}`);
       render();
     } else if (type === "QUESTION_CHECKED") {
-      if (q) { q.recruiter_checked = d.is_checked; q.live_status = d.live_status; } renderGenerated();
+      if (q) { q.recruiter_checked = d.is_checked; q.live_status = d.live_status; paintStatus(q); }
+    } else if (type === "QUESTION_ADDED") {
+      addQuestion(d);
     } else if (type === "PROCTOR_ALERT") {
       state.tab_switch_count = d.violation_count; renderHeader();
       const bad = d.level === "VIOLATION";
@@ -336,7 +479,7 @@
     } else if (type === "QUESTIONS_SELECTED") {
       const sel = new Set(d.selected_question_ids || []);
       (state.questions || []).forEach((x) => { x.is_selected = sel.has(x.question_id); });
-      idx = 0; renderGenerated();
+      renderList();
     } else if (type === "REPORT_READY") {
       state.report = d; renderScores();
     }
@@ -345,7 +488,6 @@
 
   // ------------------------------------------------------------- boot
   window.name = "vtab-screen1-" + {{ session_id|tojson }};
-  idx = firstPending();
   if (state.active_question) currentQid = state.active_question.question_id;
   render();
   // Phase 5: opening Screen 1 no longer starts the interview. The server starts the interview clock (LIVE) as soon

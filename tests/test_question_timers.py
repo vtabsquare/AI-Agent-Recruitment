@@ -60,7 +60,7 @@ def test_expired_question_closes_its_answer_window(h):
     sid = _live(h)
     with h.ctx.db.session() as s:
         sess, svc = s.get(InterviewSession, sid), LiveInterviewService(h.ctx)
-        q = next(x for x in svc.live_state(s, sess, role="recruiter")["questions"] if x["section"] == "VERBAL")
+        q = next(x for x in svc.live_state(s, sess, role="recruiter")["questions"] if x["question_mode"] == "VERBAL")
         svc.launch_question(s, sess, q["question_id"], actor=ADMIN)
         row = s.query(SessionQuestionSet).filter_by(interview_session_id=sid, question_id=q["question_id"]).one()
         # still inside 3 minutes after 2:59 -> accepted window; past 3:00 -> closed

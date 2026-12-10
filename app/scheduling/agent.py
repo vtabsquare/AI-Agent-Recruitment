@@ -653,18 +653,22 @@ def _candidate_accepts(ctx, s, em, app, req, offer, n, key) -> None:
         return
     slot_id = opt["slot_id"]
     if ctx.settings.scheduling_recruiter_confirmation:
-        from app.scheduling.default_slots import SlotUnavailable, candidate_selects_slot
+        from app.scheduling.default_slots import SlotUnavailable, candidate_accepts_slot
         try:
-            candidate_selects_slot(ctx, s, req, offer, s.get(AdminAvailabilitySlot, slot_id), actor=em.from_addr,
-                                   via="email")
+            outcome = candidate_accepts_slot(ctx, s, req, offer, s.get(AdminAvailabilitySlot, slot_id),
+                                             actor=em.from_addr, via="email")
         except SlotUnavailable:
             candidate_message(ctx, s, app, "Sorry, that time is no longer available. Please choose another option.",
                               key=key, req=req, offer=offer)
             return
-        offer.response_message_id = em.provider_message_id
+        offer = s.get(CandidateSlotOffer, offer.id)
+        if offer is not None:
+            offer.response_message_id = em.provider_message_id
+        if outcome.auto_confirmed:
+            return  # the final confirmation email (date/time + meeting link) has already been queued by _book()
         candidate_message(ctx, s, app, "Thank you for confirming your availability. Our recruiter will review your "
                           "preferred slot and you will receive the final interview confirmation shortly.",
-                          key=key, req=req)
+                          key=key, req=s.get(SchedulingRequest, req.id))
         return
     claimed = s.execute(update(AdminAvailabilitySlot).where(AdminAvailabilitySlot.id == slot_id,
                                                             AdminAvailabilitySlot.status == "OFFERED",
@@ -692,6 +696,16 @@ def _candidate_accepts(ctx, s, em, app, req, offer, n, key) -> None:
 
 def _candidate_rejects(ctx, s, em, app, req, offer) -> None:
     new_text, _ = split_reply(em.body_text or "")
+    rnd0 = s.get(InterviewRound, req.interview_round_id)
+    if (ctx.settings.scheduling_recruiter_confirmation and offer is not None
+            and SchedState(req.status) in CANDIDATE_WAIT_STATES and not scheduled_interview(s, rnd0.id)):
+        # Review Update Part 1 / Section 1: "No" keeps the scheduling loop alive instead of parking it ON_HOLD -
+        # release the offered/held slots, alert the recruiter and open a fresh request for another date.
+        from app.scheduling.default_slots import candidate_not_available
+        candidate_not_available(ctx, s, req, offer, actor=em.from_addr, reason=new_text.strip()[:800])
+        candidate_message(ctx, s, app, "Thank you for letting us know. Our recruitment team has been notified and "
+                          "will send you new interview slots shortly.", key=f"rejectack:{req.id}", req=req)
+        return
     if offer:
         offer.status, offer.response_kind, offer.responded_at = "REJECTED", "REJECT_ALL_SLOTS", utcnow()
     close_scheduling_request(ctx, s, req, target=Q.CANDIDATE_REJECTED, reason="candidate rejected all slots",
@@ -1013,8 +1027,8 @@ def send_interview_confirmation(ctx, s, app, rnd, iv, job, *, rescheduled: bool)
             seen_rec.add(em.lower())
             rec_recipients.append(em)
     # Phase 2: candidate profile brief + the application's own original resume for the recruiter(s)
-    from app.scheduling.candidate_brief import brief_text, build_candidate_brief, primary_resume_attachment
-    brief = build_candidate_brief(ctx, s, app) if rec_recipients else None
+    from app.scheduling.candidate_brief import brief_text, get_candidate_brief, primary_resume_attachment
+    brief = get_candidate_brief(ctx, s, app) if rec_recipients else None  # cached for the dashboard card
     resume = primary_resume_attachment(ctx, s, app) if rec_recipients else None
     tz_i = round_tz(rnd)
     for email in rec_recipients:

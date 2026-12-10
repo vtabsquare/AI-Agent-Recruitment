@@ -255,6 +255,13 @@ def _application_detail(ctx: AppContext, app_id: str) -> dict[str, Any] | None:
             a, cand, job, src_email, list(reversed(docs)), sr, interview_completed=interview_completed
         )
         scheduling = _scheduling_view(s, a.id)
+        if scheduling and (scheduling.get("has_scheduled") or scheduling.get("pending_selection")):
+            # Review Update Part 1 / Section 2: story-based summary on the Confirmed Interview card
+            try:
+                from app.scheduling.candidate_brief import get_candidate_brief
+                scheduling["candidate_summary"] = get_candidate_brief(ctx, s, a)
+            except Exception as exc:  # never break the dashboard over the summary
+                log.warning("Candidate summary unavailable for %s: %s", a.id, exc)
         phase3 = _phase3_view(s, a.id)
         from app.agents.onboarding_workflow import onboarding_view
         from app.db.models import EvaluationRun
@@ -1894,6 +1901,12 @@ def create_app(
         iv = s.scalar(select(Interview).where(
             Interview.scheduling_request_id == req.id, Interview.status == "SCHEDULED"
         ))
+        brief = None
+        try:
+            from app.scheduling.candidate_brief import get_candidate_brief
+            brief = get_candidate_brief(ctx, s, app_obj)
+        except Exception as exc:  # the summary must never block confirmation
+            log.warning("Candidate summary unavailable for %s: %s", app_obj.id, exc)
         confirmed_info = None
         if iv is not None:
             from app.scheduling.agent import _live_recruiter_url
@@ -1909,7 +1922,7 @@ def create_app(
             "candidate_email": app_obj.reply_to_addr or "", "job_title": job.title if job else "Role",
             "round_name": rnd.name, "request_ref": req.id, "application_id": app_obj.id,
             "selection": pending_selection(s, app_obj.id), "aar_status": aar.status,
-            "confirmed_info": confirmed_info,
+            "confirmed_info": confirmed_info, "brief": brief,
             "error": error, "success": success,
         }, status_code=status_code)
 
@@ -2196,9 +2209,12 @@ def create_app(
                 if not slot:
                     return _rerender("Selected slot could not be found.")
                 if ctx.settings.scheduling_recruiter_confirmation:
-                    from app.scheduling.default_slots import SlotUnavailable, candidate_selects_slot
+                    from app.scheduling.default_slots import SlotUnavailable, candidate_accepts_slot
+                    req_id, slot_start, slot_end = req.id, slot.start_utc, slot.end_utc
+                    job_title = job.title if job else "Role"
                     try:
-                        candidate_selects_slot(ctx, s, req, offer, slot, actor=app_obj.reply_to_addr, via="web")
+                        outcome = candidate_accepts_slot(ctx, s, req, offer, slot, actor=app_obj.reply_to_addr,
+                                                         via="web")
                     except SlotUnavailable:
                         return _rerender("Sorry, that slot was just booked for another interview. "
                                          "Please choose another available slot.")
@@ -2215,13 +2231,25 @@ def create_app(
                             ),
                             status_code=409,
                         )
+                    if outcome.auto_confirmed and outcome.interview is not None:
+                        iv = outcome.interview
+                        return templates.TemplateResponse(request, "scheduling_candidate.html", {
+                            "token": token, "candidate_name": cand_name, "job_title": job_title,
+                            "form_vals": {}, "selected_val": "", "error": "",
+                            "success": "Your interview is confirmed! A confirmation email with the meeting details "
+                                       "has been sent to you and to the recruiter.",
+                            "confirmed": True,
+                            "confirmed_when": fmt_range(iv.start_utc or slot_start, iv.end_utc or slot_end, disp_tz),
+                            "interview_ref": iv.id, "meet_url": iv.meet_url or "",
+                            "round_name": rnd.name, "duration": rnd.duration_minutes,
+                        })
                     return templates.TemplateResponse(request, "scheduling_candidate.html", {
-                        "token": token, "candidate_name": cand_name, "job_title": job.title if job else "Role",
+                        "token": token, "candidate_name": cand_name, "job_title": job_title,
                         "form_vals": {}, "selected_val": "", "error": "",
                         "success": "Thank you! Your availability has been sent to the recruiter. You will receive "
                                    "the final interview confirmation email once the recruiter confirms the slot.",
-                        "confirmed_when": "", "pending_when": fmt_range(slot.start_utc, slot.end_utc, disp_tz),
-                        "interview_ref": "", "meet_url": "",
+                        "confirmed_when": "", "pending_when": fmt_range(slot_start, slot_end, disp_tz),
+                        "interview_ref": "", "meet_url": "", "request_ref": req_id,
                     })
                 offer.status = "ACCEPTED"
                 offer.selected_slot_id = slot.id

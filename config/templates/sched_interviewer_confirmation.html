@@ -35,6 +35,21 @@
                 </tr>
               </table>
               {% if profile %}
+              <h2 style="margin:0 0 8px 0;font-size:16px;color:#0f172a;">Profile Summary</h2>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #c7d2fe;border-left:4px solid #4f46e5;border-radius:8px;margin-bottom:12px;">
+                <tr>
+                  <td style="padding:12px 16px;font-size:14px;line-height:1.6;">
+                    {% if profile.headline %}<div style="font-size:13px;font-weight:600;color:#4338ca;margin-bottom:4px;">{{ profile.headline }}</div>{% endif %}
+                    <p style="margin:0 0 8px 0;">{{ profile.story or profile.summary }}</p>
+                    {% for sec in profile.story_sections or [] %}{% if sec['items'] %}
+                      <div style="margin-top:6px;font-size:12px;text-transform:uppercase;color:#475569;font-weight:700;">{{ sec.label }} <span style="font-weight:400;text-transform:none;color:#6366f1;">({{ sec.priority }} priority)</span></div>
+                      <ul style="margin:2px 0 0 18px;padding:0;font-size:13px;">{% for x in sec['items'] %}<li>{{ x }}</li>{% endfor %}</ul>
+                    {% endif %}{% endfor %}
+                    {% if profile.role_relevance %}<div style="margin-top:8px;font-size:13px;"><strong>Role relevance:</strong> {{ profile.role_relevance }}</div>{% endif %}
+                    <div style="margin-top:6px;font-size:11px;color:#94a3b8;">{{ 'AI-generated' if profile.summary_source == 'AI' else 'Auto-generated from the parsed resume' }}</div>
+                  </td>
+                </tr>
+              </table>
               <h2 style="margin:0 0 10px 0;font-size:16px;color:#0f172a;">Candidate Profile</h2>
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:8px;margin-bottom:16px;">
                 <tr>
@@ -44,19 +59,16 @@
                     <div><strong>Applied Role:</strong> {{ profile.role }}</div>
                     <div><strong>Total Experience:</strong> {{ profile.total_experience }}</div>
                     {% if profile.current_role %}<div><strong>Current Role:</strong> {{ profile.current_role }}</div>{% endif %}
-                    <div><strong>Education:</strong> {{ profile.education|join('; ') }}</div>
                     <div><strong>Technical Skills:</strong> {{ profile.skills|join(', ') }}</div>
                     {% if profile.previous_companies %}<div><strong>Previous Companies:</strong> {{ profile.previous_companies|join(', ') }}</div>{% endif %}
                     <div style="margin-top:6px;"><strong>Experience:</strong></div>
                     <ul style="margin:4px 0 0 18px;padding:0;">
                       {% for x in profile.experience_details %}<li>{{ x }}</li>{% endfor %}
                     </ul>
+                    <div style="margin-top:6px;font-size:12px;color:#94a3b8;">Education (reference only): {{ profile.education|join('; ') }}</div>
                   </td>
                 </tr>
               </table>
-              <h2 style="margin:0 0 8px 0;font-size:16px;color:#0f172a;">Profile Summary</h2>
-              <p style="margin:0 0 4px 0;font-size:14px;line-height:1.6;">{{ profile.summary }}</p>
-              <p style="margin:0 0 16px 0;font-size:11px;color:#94a3b8;">{{ 'AI-generated' if profile.summary_source == 'AI' else 'Auto-generated from the parsed resume' }}</p>
               {% endif %}
               <p style="margin:0 0 14px 0;font-size:13px;color:#334155;"><strong>Resume:</strong> {{ resume_note }}</p>
               <p style="margin:0;font-size:13px;color:#64748b;">A Google Calendar invitation has been created for this interview.</p>

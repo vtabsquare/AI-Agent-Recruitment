@@ -35,7 +35,7 @@ class FakeGemini(LLMClient):
             return None
         if schema is LLMQuestionSet:
             qs = []
-            for cat, n in (("VERBAL", 4), ("TECHNICAL", 6), ("SCENARIO", 4)):
+            for cat, n in (("TECHNICAL", 4), ("SCENARIO", 4), ("EXPERIENCE_PROJECT", 3), ("PROBLEM_SOLVING", 3)):
                 for i, d in enumerate(["BASIC", "INTERMEDIATE", "ADVANCED", "INTERMEDIATE", "BASIC", "ADVANCED"][:n]):
                     qs.append(LLMQuestion(category=cat, difficulty=d, skill="SQL",
                                           question=f"AI {cat.lower()} question {i + 1} about SQL window functions?",
@@ -94,7 +94,9 @@ def test_plan_counts_and_difficulty_balance():
     for total in range(10, 25):
         c = plan_counts(total)
         assert 15 <= sum(c.values()) <= 20 and set(c) == set(CATEGORIES) and min(c.values()) >= 3
-    assert plan_counts(18) == {"VERBAL": 4, "TECHNICAL": 6, "SCENARIO": 4, "CODING": 4}
+    assert plan_counts(18) == {"TECHNICAL": 4, "SCENARIO": 4, "EXPERIENCE_PROJECT": 3, "CODING": 4,
+                               "PROBLEM_SOLVING": 3}
+    assert CATEGORIES == ("TECHNICAL", "SCENARIO", "EXPERIENCE_PROJECT", "CODING", "PROBLEM_SOLVING")
     assert experience_level(1) == "JUNIOR" and experience_level(4) == "MID" and experience_level(9) == "SENIOR"
     jun, sen = Counter(difficulty_plan("JUNIOR", 6)), Counter(difficulty_plan("SENIOR", 6))
     assert jun["BASIC"] > jun["ADVANCED"] and sen["ADVANCED"] > sen["BASIC"]

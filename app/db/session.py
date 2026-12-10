@@ -250,6 +250,17 @@ def _m0012_question_category(engine: Engine) -> None:
     _add_col_if_missing(engine, "session_question_sets", "question_category", "VARCHAR(16)")
 
 
+def _m0014_question_category_width(engine: Engine) -> None:
+    """Review Update Part 1: 5 question sections (EXPERIENCE_PROJECT is 18 chars) - widen the column to 32.
+
+    Widening a VARCHAR is non-destructive on PostgreSQL; SQLite does not enforce VARCHAR length.
+    """
+    _add_col_if_missing(engine, "session_question_sets", "question_category", "VARCHAR(32)")
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE session_question_sets ALTER COLUMN question_category TYPE VARCHAR(32)"))
+
+
 def _m0011_interview_slot_reservations(engine: Engine) -> None:
     """Automated daily slots: cross-application slot reservations with a partial UNIQUE index (double-booking lock).
 
@@ -281,6 +292,7 @@ MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0011", "Automated daily interview slots + slot reservation lock", _m0011_interview_slot_reservations),
     ("0012", "Resume-based AI interview question sections", _m0012_question_category),
     ("0013", "Email thread consolidation (email_threads + outbox thread columns)", _m0013_email_threads),
+    ("0014", "Five interview question sections (wider question_category)", _m0014_question_category_width),
 ]
 
 

@@ -461,9 +461,9 @@ def test_all_questions_loaded_multi_role_common_bank_and_recruiter_email(make_ha
     st2 = c.get(f"/api/interviews/{sess.id}/live/state?token={rec_tok}").json()
     assert [q["question_id"] for q in st["questions"]] == [q["question_id"] for q in st2["questions"]]
 
-    # Recruiter Screen 1 renders the KB reference answer open by default
+    # Review Update Part 1 / Section 3.3: Recruiter Screen 1 keeps the expected answer COLLAPSED by default
     s1_html = c.get(f"/interview/recruiter/{sess.id}?token={rec_tok}").text
-    assert '<details class="ref" open' in s1_html
+    assert '<details class="ref" open' not in s1_html and "View Expected Answer" in s1_html
 
     # Admin Common Question Bank UI has no Set A / Set B split and shows KB reference answers
     for role_id in ("JOB-PYTHON-DEV", "JOB-DATA-ANALYST", "JOB-DATA-ENGINEER"):
@@ -629,7 +629,11 @@ def test_verbal_and_coding_dynamic_switch_selection_and_scoring(h):
     s1 = rec.get(f"/interview/recruiter/{sid}?token={rec_tok}").text
     s2 = rec.get(f"/interview/recruiter/{sid}/monitor?token={rec_tok}").text
     cs = cand.get(f"/interview/live/candidate?token={cand_tok}").text
-    assert all(x in s1 for x in ("1 · Verbal", "2 · Technical", "3 · Scenario", "4 · Coding", 'id="diffFilter"'))
+    # Review Update Part 1 / Section 3: single-page list under the 5 required sections
+    assert all(x in s1 for x in ("Technical Questions", "Scenario-Based Questions",
+                                 "Previous Work Experience / Project-Based Questions", "Coding Questions",
+                                 "Problem-Solving Questions", 'id="diffFilter"', "Launch Question"))
+    assert "Prev" not in s1.split('id="questionPanel"', 1)[1].split("</div>", 1)[0]
     assert "VERBAL · TECHNICAL · SCENARIO QUESTIONS" in s2 and "CODING QUESTIONS" in s2 and 'id="qFilters"' in s2 and 'class="top-split"' in s2
     assert 'id="codeEditor"' in cs and 'id="codeLang"' in cs
 

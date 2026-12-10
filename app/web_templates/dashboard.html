@@ -440,6 +440,7 @@
                 <span class="badge {% if r.status in ('SCHEDULED', 'COMPLETED') %}badge-ok{% elif r.status == 'ON_HOLD' %}badge-warn{% endif %}">{{ r.status }}</span>
               </div>
             {% endfor %}
+            {% if sc.candidate_summary %}{% with brief = sc.candidate_summary %}{% include "_candidate_summary_card.html" %}{% endwith %}{% endif %}
             {% for iv in sc.interviews %}
               <div class="panel" style="margin:10px 0; border:1px solid var(--border); padding:10px 14px; border-radius:8px; {% if iv.status in ('SCHEDULED', 'COMPLETED') %}background:#f0fdf4;{% endif %}">
                 <strong>{{ iv.round }}: {{ iv.when }}</strong>

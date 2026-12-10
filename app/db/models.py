@@ -1006,8 +1006,9 @@ class SessionQuestionSet(Base):
     programming_language: Mapped[str | None] = mapped_column(String(32), nullable=True)
     coding_spec: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     is_selected: Mapped[bool] = mapped_column(Boolean, default=True)
-    # --- Resume-based AI question sections (migration 0012): VERBAL | TECHNICAL | SCENARIO | CODING ---
-    question_category: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # --- Resume-based AI question sections (migration 0012, widened in 0014): TECHNICAL | SCENARIO |
+    #     EXPERIENCE_PROJECT | CODING | PROBLEM_SOLVING (legacy rows may still hold VERBAL) ---
+    question_category: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class SessionCodingTask(Base):
