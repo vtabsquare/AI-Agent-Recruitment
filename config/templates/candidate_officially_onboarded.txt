@@ -10,7 +10,7 @@ Confirmed Onboarding Summary:
 - Job Designation   : {role_designation}
 - Department        : {department}
 - Joining Date      : {joining_date}
-- Work Location/Mode: {work_location}
+- Work Mode         : {work_location}
 - Reporting Manager : {reporting_manager} ({reporting_manager_contact})
 
 Important Onboarding Instructions:

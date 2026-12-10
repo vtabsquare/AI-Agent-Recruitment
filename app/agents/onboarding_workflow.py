@@ -558,7 +558,7 @@ def default_onboarding_form(s: Session, ctx: AppContext, app: Application) -> di
         "role_designation": saved.get("role_designation") or role_title,
         "department": saved.get("department") or dept,
         "joining_date": saved.get("joining_date") or (now + timedelta(days=14)).strftime("%Y-%m-%d"),
-        "work_location": saved.get("work_location") or "Chennai Office (Hybrid)",
+        "work_location": saved.get("work_location") or "Remote",
         "reporting_manager": saved.get("reporting_manager") or "HR / Reporting Manager",
         "reporting_manager_contact": saved.get("reporting_manager_contact") or hr_email,
         "required_documents": saved.get("required_documents") or "Aadhaar Card; 10th / 12th Marksheet; Degree / Graduation Certificate",

@@ -41,7 +41,7 @@ Or reply to this email with the token line kept and ONE decision line:
   NOTE: <optional internal note>
 For APPROVE_ONBOARDING by email also add one line per detail, e.g.
   START_DATE: 2027-01-04
-  WORK_LOCATION: Chennai office (hybrid)
+  WORK_LOCATION: Remote
   REPORTING_CONTACT: Name, Engineering Manager
   REQUIRED_DOCUMENTS: ID proof; degree certificates; relieving letter
   ONBOARDING_INSTRUCTIONS: ...
