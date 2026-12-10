@@ -28,4 +28,4 @@ Interview evaluation ready for your review. The evaluation PDF is attached.
 6. RECRUITER REVIEW
   Status: {recruiter_review}
   Review on the dashboard: {dashboard_url}
-{decision_block}{note_line}{token_line}
+{note_line}{token_line}

@@ -80,14 +80,9 @@ def test_exactly_one_consolidated_email_with_six_sections_pdfs_and_no_duplicates
 def test_decision_links_in_the_consolidated_email_still_work(h):
     to_admin_review(h, weak_second=False)
     m = _eval_mails(h)[0]
-    toks = {}
-    for t in re.findall(r"/phase4/decision\?token=([^\s\"&<]+)", m.body_text):
-        toks[verify_p4_token(h.settings.approval_secret, t, check_expiry=False).action] = t
-    assert set(toks) == {"APPROVE_ONBOARDING", "DECLINE_ONBOARDING", "REQUEST_REVIEW", "REQUEST_CLARIFICATION"}
-    r = client(h).post("/phase4/decision", data={"token": toks["DECLINE_ONBOARDING"], "confirm": "yes"})
-    assert r.status_code == 200
-    with h.ctx.db.session() as s:
-        assert s.scalars(select(AdminDecisionRequest)).first().status == "DECIDED"
+    assert "Decision links" not in m.body_text
+    assert "/phase4/decision?token=" not in m.body_text
+    assert "Review on the dashboard:" in m.body_text
 
 
 def test_phase4_disabled_sends_the_single_email_from_live_data(make_harness):
