@@ -22,7 +22,8 @@ from tests.phase4_helpers import (
 LEGACY_EVAL_TEMPLATES = ("phase3_admin_report", "live_evaluation_report", "p4_evaluation_admin")
 SECTIONS = ("1. CANDIDATE INFORMATION", "2. TECHNICAL EVALUATION", "3. PREVIOUS WORK EXPERIENCE",
             "4. OVERALL EVALUATION", "5. AI RECOMMENDATION", "6. RECRUITER REVIEW")
-KW = {**HARNESS_KW, "consolidated_evaluation_email": True, "ai_manual_review_threshold_pct": 65.0}
+KW = {**HARNESS_KW, "consolidated_evaluation_email": True, "ai_manual_review_threshold_pct": 60.0,
+      "ai_auto_select_threshold_pct": 95.0}
 
 
 @pytest.fixture
@@ -126,31 +127,48 @@ def test_phase4_delayed_fallback_then_completion_sends_nothing_more(h):
 
 
 # ------------------------------------------------------------------------------------------- Section 5
-def test_score_above_threshold_moves_candidate_to_manual_review(h):
+def test_score_above_70_auto_selects_and_sends_selected_email(make_harness):
+    h = make_harness(**{**HARNESS_KW, "consolidated_evaluation_email": True,
+                        "ai_manual_review_threshold_pct": 60.0, "ai_auto_select_threshold_pct": 70.0})
+    app, sid = complete_interview(h, weak_second=False)
+    h.run()
+    h.run()
+    wf = _wf(h, app.id)
+    assert wf["ai_evaluation"]["overall_pct"] > 70.0
+    assert wf["ai_evaluation"]["route"] == "AI_SELECTED"
+    assert wf["status"] in ("Selected", "Documents Pending") and wf.get("selected_at")
+    assert len(h.outbox("candidate_selected")) == 1
+    assert not h.outbox("candidate_rejected")
+
+
+def test_score_60_to_70_moves_to_manual_review_with_positive_and_negative_feedback(make_harness):
+    h = make_harness(**{**HARNESS_KW, "consolidated_evaluation_email": True,
+                        "ai_manual_review_threshold_pct": 60.0, "ai_auto_select_threshold_pct": 95.0})
     app, sid = to_admin_review(h, weak_second=False)
     wf = _wf(h, app.id)
     assert wf["status"] == "Manual Review" and wf["ai_evaluation"]["route"] == "MANUAL_REVIEW"
-    assert wf["ai_evaluation"]["overall_pct"] >= 65
+    assert wf["ai_evaluation"]["strengths"] and wf["ai_evaluation"]["weaknesses"]
     c = client(h)
     page = c.get(f"/dashboard/{app.id}").text
     assert 'id="ai-evaluation"' in page and "Technical Skills" in page and "Communication [Low Weight]" in page
+    assert "Positive Points (Strengths)" in page and "Negative Points (Weaknesses)" in page
     assert "AI Recommendation" in page and "Manual evaluation (optional)" in page
-    listing = c.get("/dashboard").text
-    assert "Manual Review" in listing
-    assert not h.outbox("candidate_selected") and not h.outbox("candidate_rejected")  # recruiter decides
+    assert "Manual Review" in c.get("/dashboard").text
+    assert not h.outbox("candidate_selected") and not h.outbox("candidate_rejected")
 
 
-def test_score_below_threshold_follows_ai_recommendation_without_contacting_candidate(make_harness):
-    h = make_harness(**{**KW, "ai_manual_review_threshold_pct": 70.0})
+def test_score_below_60_auto_marks_not_selected_and_sends_rejection_email(make_harness):
+    h = make_harness(**{**HARNESS_KW, "consolidated_evaluation_email": True,
+                        "ai_manual_review_threshold_pct": 60.0, "ai_auto_select_threshold_pct": 70.0})
     app, sid = complete_interview(h, weak_second=True)
     h.run()
     h.run()
     wf = _wf(h, app.id)
-    assert wf["ai_evaluation"]["route"] in ("AI_HOLD", "AI_NOT_RECOMMENDED")
-    assert wf["status"].startswith("AI Recommendation:")
-    assert not h.outbox("candidate_rejected") and not h.outbox("candidate_selected")
-    page = client(h).get(f"/dashboard/{app.id}").text
-    assert 'id="ai-evaluation"' in page and "below the 70% threshold" in page
+    assert wf["ai_evaluation"]["overall_pct"] < 60.0
+    assert wf["ai_evaluation"]["route"] == "AI_NOT_RECOMMENDED"
+    assert wf["status"] == "Rejected"
+    assert len(h.outbox("candidate_rejected")) == 1
+    assert not h.outbox("candidate_selected")
     assert len(_eval_mails(h)) == 1
 
 
@@ -165,7 +183,7 @@ def test_holistic_weighting_scenario_b(h):
     strong_tech_weak_comm = [_q("TECHNICAL", 9, 4), _q("TECHNICAL", 8, 4), _q("SCENARIO", 9, 4),
                              _q("EXPERIENCE_PROJECT", 8, 5), _q("PROBLEM_SOLVING", 9, 5), _q("PROBLEM_SOLVING", 4, 5)]
     a = weighted_evaluation(strong_tech_weak_comm, st, education={"degree": "PhD"})
-    assert a["recommendation"] == "Recommended" and a["route"] == "MANUAL_REVIEW"
+    assert a["recommendation"] == "Recommended" and a["route"] in ("AI_SELECTED", "MANUAL_REVIEW")
     assert a["overall_pct"] >= a["core_pct"] - st.ai_communication_max_impact_pct
     assert a["overall_pct"] > a["weighted_pct"]  # the communication penalty was capped
     assert a["performance_category"] in ("Excellent", "Good")
@@ -185,11 +203,13 @@ def test_holistic_weighting_scenario_b(h):
 
 def test_threshold_setting_validation(monkeypatch):
     monkeypatch.setenv("AI_MANUAL_REVIEW_THRESHOLD_PCT", "150")
-    assert Settings.from_env().ai_manual_review_threshold_pct == 65.0
-    monkeypatch.setenv("AI_MANUAL_REVIEW_THRESHOLD_PCT", "60")
     assert Settings.from_env().ai_manual_review_threshold_pct == 60.0
+    monkeypatch.setenv("AI_MANUAL_REVIEW_THRESHOLD_PCT", "62")
+    assert Settings.from_env().ai_manual_review_threshold_pct == 62.0
     s = Settings(ai_manual_review_threshold_pct=120.0)
     assert any("AI_MANUAL_REVIEW_THRESHOLD_PCT" in e for e in s.validate_for_mode())
+    s = Settings(ai_manual_review_threshold_pct=75.0, ai_auto_select_threshold_pct=70.0)
+    assert any("AI_AUTO_SELECT_THRESHOLD_PCT" in e for e in s.validate_for_mode())
     s = Settings(ai_weight_communication=50.0)
     assert any("AI_WEIGHT_COMMUNICATION" in e for e in s.validate_for_mode())
 

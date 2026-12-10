@@ -249,7 +249,8 @@ class Settings(BaseModel):
     gemini_evaluation_model: str = ""  # defaults to GEMINI_MODEL
     # --- Review Update Part 2: AI Auto-Pilot evaluation & consolidated evaluation e-mail ---
     ai_autopilot_enabled: bool = True
-    ai_manual_review_threshold_pct: float = 65.0     # weighted score >= this -> Manual Review (60-70 recommended)
+    ai_manual_review_threshold_pct: float = 60.0     # 60-70% -> Manual Review; < 60% -> Not Selected
+    ai_auto_select_threshold_pct: float = 70.0       # > 70% -> AI Auto-Selected (no manual review required)
     # Category weights (relative; normalised over the categories that have evidence). Education is never scored.
     ai_weight_technical: float = 40.0                 # Very High priority
     ai_weight_experience: float = 25.0                # High: previous work & project experience
@@ -465,8 +466,10 @@ class Settings(BaseModel):
             evaluation_admin_reminder_hours=float(e("EVALUATION_ADMIN_REMINDER_HOURS") or 48),
             gemini_evaluation_model=(e("GEMINI_EVALUATION_MODEL") or "").strip(),
             ai_autopilot_enabled=_bool(e("AI_AUTOPILOT_ENABLED"), True),
-            ai_manual_review_threshold_pct=_pct(e("AI_MANUAL_REVIEW_THRESHOLD_PCT"), 65.0,
+            ai_manual_review_threshold_pct=_pct(e("AI_MANUAL_REVIEW_THRESHOLD_PCT"), 60.0,
                                                 "AI_MANUAL_REVIEW_THRESHOLD_PCT"),
+            ai_auto_select_threshold_pct=_pct(e("AI_AUTO_SELECT_THRESHOLD_PCT"), 70.0,
+                                              "AI_AUTO_SELECT_THRESHOLD_PCT"),
             ai_weight_technical=_weight(e("AI_WEIGHT_TECHNICAL"), 40.0, "AI_WEIGHT_TECHNICAL"),
             ai_weight_experience=_weight(e("AI_WEIGHT_EXPERIENCE"), 25.0, "AI_WEIGHT_EXPERIENCE"),
             ai_weight_problem_solving=_weight(e("AI_WEIGHT_PROBLEM_SOLVING"), 25.0, "AI_WEIGHT_PROBLEM_SOLVING"),
@@ -555,8 +558,11 @@ class Settings(BaseModel):
                 errors.append(f"EVALUATION_ADMIN_ALLOWLIST contains addresses not in APPROVER_ALLOWLIST: {bad}")
         # ---- Review Update Part 2: AI Auto-Pilot
         if not 0.0 <= float(self.ai_manual_review_threshold_pct) <= 100.0:
-            errors.append("AI_MANUAL_REVIEW_THRESHOLD_PCT must be a percentage between 0 and 100 "
-                          "(60-70 is the recommended range).")
+            errors.append("AI_MANUAL_REVIEW_THRESHOLD_PCT must be a percentage between 0 and 100.")
+        if not 0.0 <= float(self.ai_auto_select_threshold_pct) <= 100.0:
+            errors.append("AI_AUTO_SELECT_THRESHOLD_PCT must be a percentage between 0 and 100.")
+        if float(self.ai_manual_review_threshold_pct) > float(self.ai_auto_select_threshold_pct):
+            errors.append("AI_MANUAL_REVIEW_THRESHOLD_PCT must not exceed AI_AUTO_SELECT_THRESHOLD_PCT.")
         ws = (self.ai_weight_technical, self.ai_weight_experience, self.ai_weight_problem_solving,
               self.ai_weight_communication)
         if any(w < 0 for w in ws) or sum(ws) <= 0:

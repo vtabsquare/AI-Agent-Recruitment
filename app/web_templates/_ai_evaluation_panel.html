@@ -34,6 +34,26 @@
     <span class="muted">Threshold {{ '%g'|format(ap.threshold_pct) }}%</span>
   </div>
   {% for r in ap.rationale %}<div class="muted" style="font-size:0.8rem; margin-top:2px;">&bull; {{ r }}</div>{% endfor %}
+  {% if ap.strengths or ap.weaknesses %}
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px; margin-top:8px;">
+      {% if ap.strengths %}
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; padding:8px 10px;">
+          <strong style="color:#166534; font-size:0.8rem;">Positive Points (Strengths)</strong>
+          <ul style="margin:4px 0 0 16px; padding:0; font-size:0.8rem; color:#14532d;">
+            {% for s in ap.strengths %}<li>{{ s }}</li>{% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+      {% if ap.weaknesses %}
+        <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:8px 10px;">
+          <strong style="color:#991b1b; font-size:0.8rem;">Negative Points (Weaknesses)</strong>
+          <ul style="margin:4px 0 0 16px; padding:0; font-size:0.8rem; color:#7f1d1d;">
+            {% for w in ap.weaknesses %}<li>{{ w }}</li>{% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
   <div style="margin-top:6px;"><strong>Recruiter Review:</strong> {{ ai.review_status }}</div>
 
   {% set me = ai.manual %}

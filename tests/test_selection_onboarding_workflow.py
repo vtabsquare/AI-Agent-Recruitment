@@ -16,7 +16,7 @@ from tests.phase4_helpers import HARNESS_KW, client, complete_interview
 
 @pytest.fixture
 def h(make_harness):
-    return make_harness(**HARNESS_KW)
+    return make_harness(**{**HARNESS_KW, "ai_autopilot_enabled": False})
 
 
 def _auth_client(h):
