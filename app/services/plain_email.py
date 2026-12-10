@@ -19,7 +19,10 @@ def _linkify(escaped_line: str) -> str:
         while url and url[-1] in ".,;:!?":
             trail = url[-1] + trail
             url = url[:-1]
-        return f'<a href="{url}">{url}</a>{trail}'
+        return (
+            f'<a href="{url}" style="color:#1d4ed8;text-decoration:underline;font-weight:600;'
+            f'word-break:break-word;display:inline-block;margin:2px 0;">{url}</a>{trail}'
+        )
 
     return _URL_RE.sub(repl, escaped_line)
 
@@ -30,8 +33,8 @@ def plain_text_to_html(text: str) -> str:
         return ""
     body = _linkify(html.escape(text.strip("\n"), quote=False))
     return (
-        '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;'
-        f'white-space:pre-wrap;">{body}</div>'
+        '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14.5px;line-height:1.65;'
+        f'color:#1e293b;white-space:pre-wrap;">{body}</div>'
     )
 
 

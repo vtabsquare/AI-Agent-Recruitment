@@ -94,7 +94,8 @@ def test_policy_reply_parsing_reads_only_new_text():
 def test_plain_text_html_has_no_cards_and_clickable_links():
     out = plain_text_to_html("Dear A & B,\n\nUpload here: https://x.example/upload?token=abc.\n")
     assert "white-space:pre-wrap" in out and "A &amp; B" in out
-    assert '<a href="https://x.example/upload?token=abc">https://x.example/upload?token=abc</a>.' in out
+    assert 'href="https://x.example/upload?token=abc"' in out and "text-decoration:underline" in out
+    assert ">https://x.example/upload?token=abc</a>." in out
     for clutter in ("<table", "border-radius", "background", "<button"):
         assert clutter not in out
 
