@@ -61,7 +61,7 @@ def notify_admins(s: Session, ctx: AppContext, *, title: str, body: str, key: st
     for to in dict.fromkeys(targets):
         row = enqueue_email(s, ctx, template_key="p4_admin_notice", to_addr=to, variables={"title": title, "body": body},
                             idempotency_key=f"p4-notice:{key}:{to}", category="EVALUATION", application=application,
-                            use_application_thread=False)
+                            use_application_thread=True)
         n += 1 if row is not None else 0
     if not targets:
         log.error("Phase 4 admin notice '%s' could not be delivered: no authorized evaluation admin configured", title)

@@ -152,6 +152,17 @@ def _get_or_create_thread(s: Session, application: Application, role_scope: str,
         EmailThread.recipient_email == to_addr,
     ))
     if eth is not None:
+        if role_scope == "CANDIDATE":
+            inbound = s.scalar(
+                select(EmailMessage).where(EmailMessage.application_id == application.id, EmailMessage.direction == "IN")
+                .order_by(EmailMessage.received_at.desc(), EmailMessage.id.desc())
+            )
+            if inbound is not None:
+                if not eth.provider_thread_id and inbound.thread_id:
+                    eth.provider_thread_id = inbound.thread_id
+                if inbound.rfc822_message_id and inbound.rfc822_message_id not in (eth.references or ""):
+                    eth.last_message_id = inbound.rfc822_message_id
+                    eth.references = _append_ref(eth.references, inbound.rfc822_message_id, root=eth.root_message_id)
         return eth
     provider_thread_id, root_id, last_id, refs = None, "", "", ""
     if role_scope == "CANDIDATE":
@@ -279,7 +290,21 @@ def enqueue_email(
     rfc_msg_id = make_msgid(domain=domain)
     email_thread_id: str | None = None
     thread_id, in_reply_to, refs = (None, "", "")
-    if reply_to is not None and not use_application_thread:
+    if application is not None and use_application_thread:
+        cand_addr = (application.reply_to_addr or "").strip().lower()
+        role_scope = "CANDIDATE" if to_addr == cand_addr else "RECRUITER"
+        eth = _get_or_create_thread(s, application, role_scope, to_addr)
+        email_thread_id = eth.id
+        thread_id = eth.provider_thread_id
+        in_reply_to = eth.last_message_id or ""
+        refs = eth.references or ""
+        if st.email_thread_unify_subject and eth.subject:
+            subject = eth.subject
+        if not eth.root_message_id:
+            eth.root_message_id = rfc_msg_id
+        eth.last_message_id = rfc_msg_id
+        eth.references = _append_ref(eth.references, rfc_msg_id, root=eth.root_message_id)
+    elif reply_to is not None:
         thread_id, in_reply_to, refs = thread_info(s, None, reply_to)
 
     row = EmailOutbox(

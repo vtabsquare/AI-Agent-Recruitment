@@ -1,4 +1,4 @@
-"""Separate Email Delivery tests: candidate and recruiter stage notifications never chain into one thread."""
+"""Candidate-Wise Email Thread Management tests: one continuous thread per candidate for both candidate and recruiter."""
 from __future__ import annotations
 
 import re
@@ -75,7 +75,7 @@ def _run_candidate_lifecycle(h, *, sender: str, name: str, role: str, slot_key: 
     return app_id
 
 
-def test_recruitment_stage_emails_have_distinct_subjects_and_no_threading(make_harness):
+def test_candidate_wise_email_threads_for_candidate_and_recruiter(make_harness):
     h = make_harness(
         recruitment_mailbox="careers@vtab-test.example",
         approver_allowlist=[ADMIN],
@@ -84,19 +84,41 @@ def test_recruitment_stage_emails_have_distinct_subjects_and_no_threading(make_h
         scheduling_recruiter_confirmation=True,
         meeting_provider="jitsi",
     )
-    ram_id = _run_candidate_lifecycle(h, sender="ram@example.org", name="Ram Kumar", role="Python Developer", slot_key="MORNING")
+    karthik_id = _run_candidate_lifecycle(h, sender="karthik@example.org", name="Karthik", role="Python Developer", slot_key="MORNING")
+    mohammed_id = _run_candidate_lifecycle(h, sender="mohammed@example.org", name="Mohammed", role="Data Analyst", slot_key="AFTERNOON")
     with h.ctx.db.session() as s:
-        cand_mails = s.scalars(
-            select(EmailOutbox).where(EmailOutbox.application_id == ram_id, EmailOutbox.to_addr == "ram@example.org")
+        k_cand = s.scalars(
+            select(EmailOutbox).where(EmailOutbox.application_id == karthik_id, EmailOutbox.to_addr == "karthik@example.org")
+            .order_by(EmailOutbox.created_at.asc(), EmailOutbox.id.asc())
         ).all()
-        rec_mails = s.scalars(
-            select(EmailOutbox).where(EmailOutbox.application_id == ram_id, EmailOutbox.to_addr == ADMIN)
+        k_rec = s.scalars(
+            select(EmailOutbox).where(EmailOutbox.application_id == karthik_id, EmailOutbox.to_addr == ADMIN)
+            .order_by(EmailOutbox.created_at.asc(), EmailOutbox.id.asc())
         ).all()
-        assert len(cand_mails) >= 5
-        assert len(rec_mails) >= 3
-        assert all(not m.in_reply_to and not m.references for m in cand_mails)
-        assert all(not m.in_reply_to and not m.references for m in rec_mails)
-        assert len({m.thread_id for m in cand_mails if m.thread_id}) == len(cand_mails)
-        assert len({m.thread_id for m in rec_mails if m.thread_id}) == len(rec_mails)
-        assert len({m.subject for m in cand_mails}) >= 5
-        assert len({m.subject for m in rec_mails}) >= 3
+        m_cand = s.scalars(
+            select(EmailOutbox).where(EmailOutbox.application_id == mohammed_id, EmailOutbox.to_addr == "mohammed@example.org")
+            .order_by(EmailOutbox.created_at.asc(), EmailOutbox.id.asc())
+        ).all()
+        m_rec = s.scalars(
+            select(EmailOutbox).where(EmailOutbox.application_id == mohammed_id, EmailOutbox.to_addr == ADMIN)
+            .order_by(EmailOutbox.created_at.asc(), EmailOutbox.id.asc())
+        ).all()
+
+        assert len(k_cand) >= 5
+        assert len(k_rec) >= 3
+        assert len(m_cand) >= 5
+        assert len(m_rec) >= 3
+
+        # One thread per candidate & recipient (consistent subject, email_thread_id, thread_id, and chained headers)
+        for group in (k_cand, k_rec, m_cand, m_rec):
+            assert len({m.email_thread_id for m in group}) == 1
+            assert len({m.subject for m in group}) == 1
+            assert len({m.thread_id for m in group if m.thread_id}) == 1
+            msg_ids = {m.rfc822_message_id for m in group}
+            in_thread_replies = [m for m in group if m.in_reply_to in msg_ids]
+            assert len(in_thread_replies) == len(group) - 1
+            assert all(m.in_reply_to in (m.references or "") for m in in_thread_replies)
+
+        # Separate threads across different candidates and between candidate vs recruiter
+        assert len({k_cand[0].email_thread_id, k_rec[0].email_thread_id, m_cand[0].email_thread_id, m_rec[0].email_thread_id}) == 4
+        assert len({k_cand[0].thread_id, k_rec[0].thread_id, m_cand[0].thread_id, m_rec[0].thread_id}) == 4

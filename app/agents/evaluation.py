@@ -834,7 +834,7 @@ def send_evaluation_to_admin(s: Session, ctx: AppContext, run: EvaluationRun) ->
                                              adr.report_version, adr.expires_at)}
         enqueue_email(s, ctx, template_key="p4_evaluation_admin", to_addr=to, variables=variables,
                       idempotency_key=f"p4-eval-admin:{run.id}:v{rep.report_version}:{to}", category="EVALUATION",
-                      application=app, use_application_thread=False, on_sent_action=f"P4_EVAL_SENT:{run.id}",
+                      application=app, use_application_thread=True, on_sent_action=f"P4_EVAL_SENT:{run.id}",
                       attachments=[{"path": rep.pdf_storage_key, "storage_key": rep.pdf_storage_key,
                                     "filename": f"evaluation_{run.application_id}_v{rep.report_version}.pdf",
                                     "mime": "application/pdf"}])

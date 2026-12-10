@@ -168,7 +168,7 @@ def _notify_recruiter_status(
         row = enqueue_email(
             s, ctx, template_key="recruiter_status_notification", to_addr=to, variables=vars_,
             idempotency_key=f"rec-status:{app.id}:{status_label}:{to}",
-            category="EVALUATION", application=app, use_application_thread=False,
+            category="EVALUATION", application=app, use_application_thread=True,
         )
         if row is not None:
             outbox_ids.append(row.id)
@@ -397,7 +397,7 @@ def submit_candidate_documents(s: Session, ctx: AppContext, app_id: str) -> dict
         row = enqueue_email(
             s, ctx, template_key="recruiter_docs_submitted", to_addr=to, variables=vars_,
             idempotency_key=f"rec-docs-sub:{app.id}:v{sub_count}:{to}",
-            category="EVALUATION", application=app, use_application_thread=False,
+            category="EVALUATION", application=app, use_application_thread=True,
         )
         if row is not None:
             outbox_ids.append(row.id)

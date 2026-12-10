@@ -55,7 +55,7 @@ class Harness:
             consolidated_evaluation_email=False,
             interview_question_source="common_bank",
             live_timer_requires_both_participants=False,
-            email_thread_unify_subject=False,
+            email_thread_unify_subject=True,
             # Legacy scheduling suites use 45-minute rounds / availability windows; the 120-minute product default
             # (config + config/jobs.json) is covered by tests/test_interview_duration_120.py.
             interview_duration_minutes=45, jobs_config_file=_legacy_jobs_file(tmp),

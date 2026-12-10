@@ -201,7 +201,7 @@ def send_consolidated(s: Session, ctx: AppContext, sess: InterviewSession, *, tr
         try:
             row = enqueue_email(s, ctx, template_key=TEMPLATE_KEY, to_addr=to, variables=variables,
                                 idempotency_key=f"{key_prefix(sess.application_id, sess.id)}:{to}",
-                                category=category, application=app, use_application_thread=False,
+                                category=category, application=app, use_application_thread=True,
                                 on_sent_action=on_sent, attachments=atts or None)
         except Exception as exc:
             log.warning("Consolidated evaluation e-mail to %s not queued: %s", to, str(exc)[:200])

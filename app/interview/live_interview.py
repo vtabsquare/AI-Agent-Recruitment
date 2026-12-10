@@ -1280,7 +1280,7 @@ class LiveInterviewService:
                     idempotency_key=f"live_eval_report:{sess.id}:{em}",
                     category="INTERVIEWER",
                     application=app_obj,
-                    use_application_thread=False,
+                    use_application_thread=True,
                     attachments=atts,
                     subject_override=subj,
                     body_override=body,

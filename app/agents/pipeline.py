@@ -870,7 +870,7 @@ def handle_request_approval(ctx: AppContext, s: Session, task: AgentTask) -> Non
 # =============================================================================== admin instructions
 def _admin_reply(s, ctx, em, template, variables, key):
     enqueue_email(s, ctx, template_key=template, to_addr=em.from_addr, variables=variables, idempotency_key=key,
-                  category="ADMIN_REPLY", reply_to=em, use_application_thread=False)
+                  category="ADMIN_REPLY", reply_to=em, use_application_thread=True)
 
 
 def _reject_instruction(s, ctx, em, reason: str, app_id: str | None = None) -> None:
@@ -1106,20 +1106,20 @@ def handle_status_query(ctx: AppContext, s: Session, em: EmailMessage, linked, a
     if not apps:
         enqueue_email(s, ctx, template_key="no_application_found", to_addr=em.from_addr,
                       variables={"candidate_name": name}, idempotency_key=f"status:{em.id}",
-                      category="CANDIDATE_INFO", reply_to=em, use_application_thread=False)
+                      category="CANDIDATE_INFO", reply_to=em, use_application_thread=True)
         return
     lines = "\n".join(f"- {a.id} - {_job_title(s, a) or 'role to be confirmed'}: "
                       f"{PUBLIC_STATUS[AppState(a.state)]}" for a in apps)
     enqueue_email(s, ctx, template_key="application_status", to_addr=em.from_addr,
                   variables={"candidate_name": name, "status_lines": lines}, idempotency_key=f"status:{em.id}",
-                  category="CANDIDATE_INFO", reply_to=em, use_application_thread=False)
+                  category="CANDIDATE_INFO", reply_to=em, use_application_thread=True)
 
 
 def handle_job_query(ctx: AppContext, s: Session, em: EmailMessage, linked, atts) -> None:
     enqueue_email(s, ctx, template_key="job_role_info", to_addr=em.from_addr,
                   variables={"candidate_name": safe_name(em.from_name), "open_roles": open_roles_text(s)},
                   idempotency_key=f"jobinfo:{em.id}", category="CANDIDATE_INFO", reply_to=em,
-                  use_application_thread=False)
+                  use_application_thread=True)
 
 
 def handle_withdrawal(ctx: AppContext, s: Session, em: EmailMessage, linked, atts) -> None:
@@ -1138,14 +1138,14 @@ def handle_withdrawal(ctx: AppContext, s: Session, em: EmailMessage, linked, att
         elif not active:
             enqueue_email(s, ctx, template_key="no_application_found", to_addr=em.from_addr,
                           variables={"candidate_name": name}, idempotency_key=f"withdraw:{em.id}",
-                          category="CANDIDATE_INFO", reply_to=em, use_application_thread=False)
+                          category="CANDIDATE_INFO", reply_to=em, use_application_thread=True)
             return
         else:
             lines = "\n".join(f"- {a.id} - {_job_title(s, a) or 'role to be confirmed'}" for a in active)
             enqueue_email(s, ctx, template_key="withdrawal_which", to_addr=em.from_addr,
                           variables={"candidate_name": name, "status_lines": lines},
                           idempotency_key=f"withdraw:{em.id}", category="CANDIDATE_REQUEST", reply_to=em,
-                          use_application_thread=False)
+                          use_application_thread=True)
             return
     em.application_id = target.id
     with log_context(application_id=target.id):

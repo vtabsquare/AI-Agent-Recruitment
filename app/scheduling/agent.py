@@ -1268,7 +1268,7 @@ def handle_admin_command(ctx: AppContext, s: Session, em: EmailMessage, cmd: str
         sched_event(s, app.id, "ADMIN_COMMAND", actor=em.from_addr, payload={"cmd": cmd, "result": result,
                                                                              "detail": detail})
     enqueue_email(s, ctx, template_key="admin_command_result", to_addr=em.from_addr, category="ADMIN_REPLY",
-                  idempotency_key=f"schedcmd:{em.id}:{index}", reply_to=em, use_application_thread=False,
+                  idempotency_key=f"schedcmd:{em.id}:{index}", reply_to=em, use_application_thread=True,
                   variables={"command": f"{cmd} {' '.join(args)}", "result": result, "detail": detail})
     return result, detail
 

@@ -127,7 +127,7 @@ class Settings(BaseModel):
     # --- Behaviour ---
     send_acknowledgement: bool = True
     outbound_email_enabled: bool = True
-    email_thread_unify_subject: bool = False
+    email_thread_unify_subject: bool = True
     outbox_max_attempts: int = 6
     task_max_attempts: int = 5
     auto_reply_limit_per_day: int = 3
@@ -374,7 +374,7 @@ class Settings(BaseModel):
             min_text_chars=int(e("MIN_TEXT_CHARS") or 200),
             send_acknowledgement=_bool(e("SEND_ACKNOWLEDGEMENT"), True),
             outbound_email_enabled=_bool(e("OUTBOUND_EMAIL_ENABLED"), True),
-            email_thread_unify_subject=_bool(e("EMAIL_THREAD_UNIFY_SUBJECT"), False),
+            email_thread_unify_subject=_bool(e("EMAIL_THREAD_UNIFY_SUBJECT"), True),
             outbox_max_attempts=int(e("OUTBOX_MAX_ATTEMPTS") or 6),
             task_max_attempts=int(e("TASK_MAX_ATTEMPTS") or 5),
             auto_reply_limit_per_day=int(e("AUTO_REPLY_LIMIT_PER_DAY") or 3),

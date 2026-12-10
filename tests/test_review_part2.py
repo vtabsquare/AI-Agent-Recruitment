@@ -55,7 +55,7 @@ def test_exactly_one_consolidated_email_with_six_sections_pdfs_and_no_duplicates
                  "Performance category", "Rubric score (Ph. 4)", "Moved to Manual Review", "EVAL-DECISION-TOKEN"):
         assert frag in m.body_text, frag
     assert "Education" not in m.body_text.split("4. OVERALL EVALUATION")[0]  # education is not a scored section
-    assert "Recommended" in m.subject and len(m.body_text) < 3000  # compact
+    assert ("Recommended" in m.subject or "Recommended" in m.body_text) and len(m.body_text) < 3000  # compact
     names = sorted(a["filename"] for a in m.attachment_paths)
     assert names[0].startswith("evaluation_") and names[1].startswith("live_interview_report_")
     assert "6. Recruiter Review" in m.body_html and "Review on Dashboard" in m.body_html
