@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
@@ -3385,20 +3385,22 @@ def create_app(
 
     # ----------------------------------------------------------------------- Selection, Documents & Onboarding Workflow + Candidate Portals
     @app.post("/dashboard/{app_id}/select")
-    def dashboard_select_candidate(app_id: str, note: str = Form(default="")):
+    def dashboard_select_candidate(app_id: str, background_tasks: BackgroundTasks, note: str = Form(default="")):
         from app.agents.onboarding_workflow import _dispatch_best_effort, select_candidate
         with ctx.db.session() as s:
             try:
                 res = select_candidate(s, ctx, app_id, actor="recruiter", note=note)
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
-        for oid in res.get("outbox_ids") or []:
-            _dispatch_best_effort(ctx, oid)
+        oids = res.get("outbox_ids") or []
+        if oids:
+            background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
         return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
 
     @app.post("/dashboard/{app_id}/manual-evaluation")
     def dashboard_manual_evaluation(
         app_id: str,
+        background_tasks: BackgroundTasks,
         session_id: str = Form(...),
         reviewed_by: str = Form(""),
         performance_category: str = Form(""),
@@ -3421,20 +3423,22 @@ def create_app(
             return RedirectResponse(url=f"/dashboard/{app_id}?err={quote_plus(str(e))}", status_code=303)
         except ValueError as e:  # select/reject guard rails
             return RedirectResponse(url=f"/dashboard/{app_id}?err={quote_plus(str(e))}", status_code=303)
-        for oid in res.get("outbox_ids") or []:
-            _dispatch_best_effort(ctx, oid)
+        oids = res.get("outbox_ids") or []
+        if oids:
+            background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
         return RedirectResponse(url=f"/dashboard/{app_id}?msg={quote_plus('Manual evaluation saved.')}",
                                 status_code=303)
 
     @app.post("/dashboard/{app_id}/reject")
-    def dashboard_reject_candidate(app_id: str, note: str = Form(default="")):
+    def dashboard_reject_candidate(app_id: str, background_tasks: BackgroundTasks, note: str = Form(default="")):
         from app.agents.onboarding_workflow import _dispatch_best_effort, reject_candidate
         with ctx.db.session() as s:
             try:
                 res = reject_candidate(s, ctx, app_id, actor="recruiter", note=note)
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
-        _dispatch_best_effort(ctx, res.get("outbox_id"))
+        if res.get("outbox_id"):
+            background_tasks.add_task(_dispatch_best_effort, ctx, res.get("outbox_id"))
         return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
 
     @app.get("/dashboard/{app_id}/onboarding/documents/{doc_key}")
@@ -3462,7 +3466,7 @@ def create_app(
         )
 
     @app.post("/dashboard/{app_id}/onboarding/verify-documents")
-    async def dashboard_verify_documents(request: Request, app_id: str):
+    async def dashboard_verify_documents(request: Request, app_id: str, background_tasks: BackgroundTasks):
         from app.agents.onboarding_workflow import _dispatch_best_effort, verify_candidate_documents
         form = await request.form()
         action = str(form.get("action") or "APPROVE")
@@ -3482,11 +3486,12 @@ def create_app(
                 )
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
-        _dispatch_best_effort(ctx, res.get("outbox_id"))
+        if res.get("outbox_id"):
+            background_tasks.add_task(_dispatch_best_effort, ctx, res.get("outbox_id"))
         return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
 
     @app.post("/dashboard/{app_id}/onboarding/approve-send")
-    async def dashboard_approve_send_onboarding(request: Request, app_id: str):
+    async def dashboard_approve_send_onboarding(request: Request, app_id: str, background_tasks: BackgroundTasks):
         from app.agents.onboarding_workflow import _dispatch_best_effort, approve_and_send_onboarding
         form = await request.form()
         data = {k: str(v) for k, v in form.items()}
@@ -3495,29 +3500,31 @@ def create_app(
                 res = approve_and_send_onboarding(s, ctx, app_id, data, actor="recruiter")
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
-        for oid in (res.get("outbox_ids") or ([res["outbox_id"]] if res.get("outbox_id") else [])):
-            _dispatch_best_effort(ctx, oid)
+        oids = res.get("outbox_ids") or ([res["outbox_id"]] if res.get("outbox_id") else [])
+        if oids:
+            background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
         return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
 
     @app.post("/dashboard/{app_id}/onboarding/status")
-    def dashboard_update_onboarding_status(app_id: str, status: str = Form(...), note: str = Form(default="")):
+    def dashboard_update_onboarding_status(app_id: str, background_tasks: BackgroundTasks, status: str = Form(...), note: str = Form(default="")):
         from app.agents.onboarding_workflow import _dispatch_best_effort, update_joining_status
         with ctx.db.session() as s:
             try:
                 res = update_joining_status(s, ctx, app_id, status, actor="recruiter", note=note)
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
-        for oid in (res.get("outbox_ids") or ([res["outbox_id"]] if res.get("outbox_id") else [])):
-            _dispatch_best_effort(ctx, oid)
+        oids = res.get("outbox_ids") or ([res["outbox_id"]] if res.get("outbox_id") else [])
+        if oids:
+            background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
         return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
 
     @app.post("/dashboard/{app_id}/onboarding/retry-email/{outbox_id}")
-    def dashboard_retry_onboarding_email(app_id: str, outbox_id: str):
+    def dashboard_retry_onboarding_email(app_id: str, outbox_id: str, background_tasks: BackgroundTasks):
         from app.agents.onboarding_workflow import _dispatch_best_effort, retry_onboarding_email
         with ctx.db.session() as s:
             ok = retry_onboarding_email(s, app_id, outbox_id, actor="recruiter")
         if ok:
-            _dispatch_best_effort(ctx, outbox_id)
+            background_tasks.add_task(_dispatch_best_effort, ctx, outbox_id)
         return RedirectResponse(url=f"/dashboard/{app_id}", status_code=303)
 
     @app.get("/candidate/documents/{app_id}", response_class=HTMLResponse)
@@ -3573,7 +3580,7 @@ def create_app(
             )
 
     @app.post("/candidate/documents/{app_id}/submit", response_class=HTMLResponse)
-    def candidate_documents_submit(app_id: str, token: str = ""):
+    def candidate_documents_submit(app_id: str, background_tasks: BackgroundTasks, token: str = ""):
         from urllib.parse import quote
         from app.agents.onboarding_workflow import _dispatch_best_effort, submit_candidate_documents, verify_candidate_portal_token
         if not verify_candidate_portal_token(ctx, token, app_id):
@@ -3581,8 +3588,9 @@ def create_app(
         try:
             with ctx.db.session() as s:
                 res = submit_candidate_documents(s, ctx, app_id)
-            for oid in res.get("outbox_ids") or []:
-                _dispatch_best_effort(ctx, oid)
+            oids = res.get("outbox_ids") or []
+            if oids:
+                background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
             return RedirectResponse(
                 url=f"/candidate/documents/{app_id}?token={quote(token)}&ok={quote('Documents submitted for recruiter verification.')}",
                 status_code=303,
@@ -3590,6 +3598,12 @@ def create_app(
         except ValueError as e:
             return RedirectResponse(
                 url=f"/candidate/documents/{app_id}?token={quote(token)}&err={quote(str(e))}",
+                status_code=303,
+            )
+        except Exception as e:
+            log.exception("Document submit failed for %s: %s", app_id, e)
+            return RedirectResponse(
+                url=f"/candidate/documents/{app_id}?token={quote(token)}&err={quote('Unable to submit documents right now. Please try again.')}",
                 status_code=303,
             )
 

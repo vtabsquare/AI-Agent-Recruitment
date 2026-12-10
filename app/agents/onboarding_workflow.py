@@ -131,7 +131,7 @@ def _dispatch_best_effort(ctx: AppContext, outbox_id: str | None = None) -> None
     if not outbox_id:
         return
     try:
-        dispatch_outbox(ctx)
+        dispatch_outbox(ctx, limit=10)
     except Exception:
         pass
 
