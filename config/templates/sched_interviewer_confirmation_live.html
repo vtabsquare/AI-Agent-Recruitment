@@ -51,25 +51,6 @@
                   </td>
                 </tr>
               </table>
-              <h2 style="margin:0 0 10px 0;font-size:16px;color:#0f172a;">Candidate Profile</h2>
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:8px;margin-bottom:16px;">
-                <tr>
-                  <td style="padding:14px 18px;font-size:14px;line-height:1.7;">
-                    <div><strong>Name:</strong> {{ profile.name }}</div>
-                    <div><strong>Email:</strong> {{ profile.email }}</div>
-                    <div><strong>Applied Role:</strong> {{ profile.role }}</div>
-                    <div><strong>Total Experience:</strong> {{ profile.total_experience }}</div>
-                    {% if profile.current_role %}<div><strong>Current Role:</strong> {{ profile.current_role }}</div>{% endif %}
-                    <div><strong>Technical Skills:</strong> {{ profile.skills|join(', ') }}</div>
-                    {% if profile.previous_companies %}<div><strong>Previous Companies:</strong> {{ profile.previous_companies|join(', ') }}</div>{% endif %}
-                    <div style="margin-top:6px;"><strong>Experience:</strong></div>
-                    <ul style="margin:4px 0 0 18px;padding:0;">
-                      {% for x in profile.experience_details %}<li>{{ x }}</li>{% endfor %}
-                    </ul>
-                    <div style="margin-top:6px;font-size:12px;color:#94a3b8;">Education (reference only): {{ profile.education|join('; ') }}</div>
-                  </td>
-                </tr>
-              </table>
               {% endif %}
               <p style="margin:0 0 14px 0;font-size:13px;color:#334155;"><strong>Resume:</strong> {{ resume_note }}</p>
               <p style="margin:0;font-size:13px;color:#64748b;">A Google Calendar invitation has been created for this interview.</p>

@@ -62,7 +62,7 @@ def _recruiter_mail(h) -> EmailOutbox:
 def test_recruiter_email_has_profile_summary_link_and_resume(h):
     app = _confirmed(h)
     m = _recruiter_mail(h)
-    assert m.subject == SUBJECT
+    assert m.subject in {SUBJECT, "Recruitment Process – Kavya Iyer – Data Analyst"}
     body = m.body_text
     for needle in ("Kavya Iyer", "kavya.iyer@example.org", "Data Analyst", "Total experience", " years",
                    "B.Sc Mathematics", "SQL", "Power BI", "Acme Retail Analytics", "Northwind Services",

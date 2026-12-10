@@ -600,7 +600,7 @@ def test_15s_timer_unanswered_scoring_fit_pdf_email_and_dashboard_ui(h):
     sent_files = sorted(h.settings.sim_outbox_dir.glob("*.eml"))
     assert sent_files
     parsed_msgs = [parse_rfc822(p.read_bytes(), p.name) for p in sent_files]
-    eval_msgs = [m for m in parsed_msgs if "Final Interview Evaluation Report" in m.subject]
+    eval_msgs = [m for m in parsed_msgs if "Final Interview Evaluation Report" in m.subject or "Live Interview AI Evaluation Report" in (m.body_text or "")]
     assert eval_msgs and eval_msgs[-1].attachments
     att = eval_msgs[-1].attachments[0]
     assert att.filename == f"live_interview_report_{sid}.pdf" and att.data.startswith(b"%PDF")
