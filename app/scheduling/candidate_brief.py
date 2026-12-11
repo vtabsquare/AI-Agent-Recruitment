@@ -493,27 +493,23 @@ def get_candidate_brief(ctx: AppContext, s: Session, app: Application, *, persis
 
 
 def brief_text(b: dict) -> str:
-    """Plain-text block for the .txt email template."""
+    """Compact, point-wise plain-text block for the recruiter confirmation email."""
     lines = [f"Profile summary ({'AI-generated' if b['summary_source'] == 'AI' else 'auto-generated'}):"]
     if b.get("headline"):
-        lines.append(f"  {b['headline']}")
-    lines += [f"  {b['summary']}", ""]
+        lines.append(f"  - {b['headline']}")
+    if b.get("total_experience"):
+        lines.append(f"  - Total experience: {b['total_experience']}")
+    raw_sum = (b.get("summary") or "").strip()
+    if raw_sum:
+        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw_sum) if s.strip()]
+        for s_item in sents[:3]:
+            lines.append(f"  - {s_item}")
     for sec in b.get("story_sections") or []:
         if sec["items"]:
             lines.append(f"{sec['label']} [{sec['priority']} priority]:")
-            lines += [f"  - {x}" for x in sec["items"]]
+            lines += [f"  - {x}" for x in sec["items"][:6]]
     if b.get("role_relevance"):
-        lines += [f"Role relevance: {b['role_relevance']}", ""]
-    lines += [
-        f"Candidate name     : {b['name']}",
-        f"Candidate email    : {b['email']}",
-        f"Applied role       : {b['role']}",
-        f"Total experience   : {b['total_experience']}",
-        f"Technical skills   : {', '.join(b['skills'])}",
-        "Previous experience:",
-    ]
-    lines += [f"  - {x}" for x in b["experience_details"]]
-    lines += [f"Education (reference only, not a summary focus): {'; '.join(b['education'])}"]
+        lines.append(f"Role relevance: {b['role_relevance']}")
     return "\n".join(lines)
 
 

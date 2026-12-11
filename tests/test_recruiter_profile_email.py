@@ -65,9 +65,10 @@ def test_recruiter_email_has_profile_summary_link_and_resume(h):
     assert m.subject in {SUBJECT, "Recruitment Process – Kavya Iyer – Data Analyst"}
     body = m.body_text
     for needle in ("Kavya Iyer", "kavya.iyer@example.org", "Data Analyst", "Total experience", " years",
-                   "B.Sc Mathematics", "SQL", "Power BI", "Acme Retail Analytics", "Northwind Services",
+                   "SQL", "Power BI", "Acme Retail Analytics", "Northwind Services",
                    "Profile summary", "Asia/Kolkata", "11:00"):
         assert needle in body, needle
+    assert "Education (reference only" not in body
     if h.settings.meeting_provider == "jitsi":
         assert "/interview/recruiter/" in body and "token=REC-" in body
     for needle in ("CANDIDATE PROFILE", "Kavya Iyer", "Power BI", "Profile summary", "Acme Retail Analytics"):
