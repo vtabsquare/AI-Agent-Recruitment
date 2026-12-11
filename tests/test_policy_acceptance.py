@@ -128,7 +128,7 @@ def test_premium_email_ui_adapts_per_purpose():
     assert "VTAB Square" in cand_html
     assert "#0b2e6b" in cand_html
     assert ">Join link &rarr;</a>" in cand_html
-    assert "linear-gradient" not in cand_html
+    assert "border-right:3px solid #4f46e5" in cand_html
     assert "<table" not in cand_html
 
     rec_html = render_email_html(
