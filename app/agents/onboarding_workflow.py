@@ -18,6 +18,7 @@ from app.agents.p4_common import authorized_admins, link
 from app.agents.policy_acceptance import (
     POLICY_ACCEPTED, POLICY_DECLINED, POLICY_PENDING, policy_attachments, policy_list_text,
 )
+from app.agents.policy_agreement import get_policy_agreement_attachment
 from app.context import AppContext
 from app.db.models import Application, Candidate, EmailOutbox, JobOpening, utcnow
 from app.services.approvals import sign_p4_token, verify_p4_token
@@ -204,6 +205,13 @@ def _append_history(wf: dict[str, Any], status: str, actor: str, note: str, outb
 
 
 # --------------------------------------------------------------------------- Step 1: Recruiter Approve / Reject
+def _resolve_policy_attachments(ctx: AppContext, s: Session, app: Application) -> list[dict[str, Any]]:
+    personal = get_policy_agreement_attachment(ctx, s, app.id)
+    if personal:
+        return [personal]
+    return policy_attachments(ctx)
+
+
 def send_document_verification_email(
     s: Session,
     ctx: AppContext,
@@ -221,7 +229,7 @@ def send_document_verification_email(
     doc_deadline = wf.get("doc_deadline") or (now + timedelta(days=5)).strftime("%Y-%m-%d")
     vars_ = _base_vars(s, ctx, app)
     vars_["doc_deadline"] = doc_deadline
-    policy_atts = policy_attachments(ctx)
+    policy_atts = _resolve_policy_attachments(ctx, s, app)
     vars_["policy_list"] = policy_list_text(policy_atts)
     to_addr = (app.reply_to_addr or vars_["candidate_email"]).strip().lower()
     if not to_addr:
@@ -272,7 +280,7 @@ def select_candidate(
     vars_ = _base_vars(s, ctx, app)
     vars_["note"] = note.strip()
     vars_["doc_deadline"] = doc_deadline
-    policy_atts = policy_attachments(ctx)
+    policy_atts = _resolve_policy_attachments(ctx, s, app)
     vars_["policy_list"] = policy_list_text(policy_atts)
     from app.agents.policy_acceptance import ACCEPT, DECLINE, policy_decision_token
     base = (ctx.settings.app_base_url or "http://127.0.0.1:8000").rstrip("/")

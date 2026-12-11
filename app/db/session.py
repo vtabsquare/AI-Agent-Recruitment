@@ -276,6 +276,11 @@ def _m0013_email_threads(engine: Engine) -> None:
     _add_col_if_missing(engine, "email_outbox", "email_thread_id", "VARCHAR(64)")
 
 
+def _m0015_candidate_policy_agreements(engine: Engine) -> None:
+    """Dynamic Candidate-Specific Policy Agreements: versioned candidate_policy_agreements table."""
+    models.Base.metadata.create_all(engine, tables=[models.Base.metadata.tables["candidate_policy_agreements"]])
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0001", "Phase 1 initial schema (16 tables + constraints)", _m0001_initial),
     ("0002", "Add body_html column to email_outbox", _m0002_outbox_html),
@@ -293,6 +298,7 @@ MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0012", "Resume-based AI interview question sections", _m0012_question_category),
     ("0013", "Email thread consolidation (email_threads + outbox thread columns)", _m0013_email_threads),
     ("0014", "Five interview question sections (wider question_category)", _m0014_question_category_width),
+    ("0015", "Dynamic candidate-specific policy agreements (versioned)", _m0015_candidate_policy_agreements),
 ]
 
 

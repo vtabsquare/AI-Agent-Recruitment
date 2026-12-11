@@ -730,6 +730,60 @@
                   {% endif %}
                 </div>
               {% endif %}
+              <!-- Dynamic Candidate-Specific Policy Agreement (HR Configuration & Approval) -->
+              {% set pa = detail.policy_agreement %}
+              {% if pa %}
+                {% set pt = pa.terms or {} %}
+                <div style="background:#fff; border:1px solid var(--border); border-radius:8px; padding:12px; margin-top:10px; font-size:0.84rem;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div>
+                      <strong>Candidate Policy Agreement:</strong>
+                      {% if pa.approved %}
+                        <span class="badge badge-ok">Approved v{{ pa.version }} ({{ pa.employment_type }})</span>
+                        <span class="muted">{{ pa.approved_at }}</span>
+                      {% else %}
+                        <span class="badge badge-warn">Needs HR Configuration / Approval</span>
+                      {% endif %}
+                    </div>
+                    {% if pa.approved %}
+                      <a href="/dashboard/{{ detail.app.id }}/policy-agreement.pdf" target="_blank" class="btn btn-sm" style="background:#0b2e6b; color:#fff; text-decoration:none;">Download Policy PDF (v{{ pa.version }})</a>
+                    {% endif %}
+                  </div>
+                  <details style="margin-top:8px;" {% if not pa.approved %}open{% endif %}>
+                    <summary style="cursor:pointer; font-weight:600; color:#0b2e6b;">{{ 'Update / Re-issue Policy Terms' if pa.approved else 'Configure & Approve Policy Terms (Required for Personalized PDF)' }}</summary>
+                    <form method="post" action="/dashboard/{{ detail.app.id }}/policy-agreement/approve" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; margin-top:8px;">
+                      <label>Employment Type
+                        <select name="employment_type" required style="width:100%;">
+                          <option value="">-- Select --</option>
+                          <option value="Internship" {{ 'selected' if pt.get('employment_type') == 'Internship' else '' }}>Internship</option>
+                          <option value="FTE" {{ 'selected' if pt.get('employment_type') == 'FTE' else '' }}>FTE</option>
+                        </select>
+                      </label>
+                      <label>Designation <input name="designation" value="{{ pt.get('designation','') }}" required style="width:100%;" /></label>
+                      <label>Internship Months <input name="internship_months" value="{{ pt.get('internship_months','') }}" placeholder="e.g. 3 or 6" style="width:100%;" /></label>
+                      <label>Internship Comp. <input name="internship_compensation" value="{{ pt.get('internship_compensation','') }}" placeholder="Unpaid / Paid" style="width:100%;" /></label>
+                      <label>Training Months <input name="training_months" value="{{ pt.get('training_months','') }}" required placeholder="e.g. 2" style="width:100%;" /></label>
+                      <label>Training Stipend <input name="stipend" value="{{ pt.get('stipend','') }}" required placeholder="e.g. 7000" style="width:100%;" /></label>
+                      <label>Probation Months <input name="probation_months" value="{{ pt.get('probation_months','') }}" required placeholder="e.g. 4" style="width:100%;" /></label>
+                      <label>Probation Salary <input name="probation_salary" value="{{ pt.get('probation_salary','') }}" required placeholder="e.g. 13500" style="width:100%;" /></label>
+                      <label>Post-Probation Months <input name="post_probation_months" value="{{ pt.get('post_probation_months','') }}" required placeholder="e.g. 6" style="width:100%;" /></label>
+                      <label>Post-Probation Salary <input name="post_probation_salary" value="{{ pt.get('post_probation_salary','') }}" required placeholder="e.g. 15000" style="width:100%;" /></label>
+                      <label>Work Start Time <input name="work_start_time" value="{{ pt.get('work_start_time','') }}" required placeholder="e.g. 11:00" style="width:100%;" /></label>
+                      <label>Work End Time <input name="work_end_time" value="{{ pt.get('work_end_time','') }}" required placeholder="e.g. 21:00" style="width:100%;" /></label>
+                      <label>Work Location <input name="work_location" value="{{ pt.get('work_location','') }}" required placeholder="Work from home / Remote" style="width:100%;" /></label>
+                      <label>Leave Policy <input name="leave_policy" value="{{ pt.get('leave_policy','') }}" required placeholder="Saturdays working; LOP during probation" style="width:100%;" /></label>
+                      <label>Salary Payout Day <input name="salary_payout_day" value="{{ pt.get('salary_payout_day','') }}" required placeholder="15th of every month" style="width:100%;" /></label>
+                      <label>Resign Threshold (Mo) <input name="resignation_threshold_months" value="{{ pt.get('resignation_threshold_months','') }}" required placeholder="e.g. 11" style="width:100%;" /></label>
+                      <label>Early Penalty (Mo) <input name="early_resignation_penalty_months" value="{{ pt.get('early_resignation_penalty_months','') }}" required placeholder="e.g. 3" style="width:100%;" /></label>
+                      <label>Notice Period (Days) <input name="notice_period_days" value="{{ pt.get('notice_period_days','') }}" required placeholder="e.g. 90" style="width:100%;" /></label>
+                      <label>Notice Failure Penalty (Mo) <input name="notice_failure_penalty_months" value="{{ pt.get('notice_failure_penalty_months','') }}" required placeholder="e.g. 5" style="width:100%;" /></label>
+                      <div style="grid-column:1 / -1; margin-top:4px;">
+                        <button type="submit" class="btn btn-sm" style="background:#0b2e6b; color:#fff;">Approve &amp; Generate Policy Agreement PDF</button>
+                      </div>
+                    </form>
+                  </details>
+                </div>
+              {% endif %}
               <!-- Step 4-6: Document Verification -->
               <div style="background:#fff; border:1px solid var(--border); border-radius:8px; padding:12px; margin-top:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">

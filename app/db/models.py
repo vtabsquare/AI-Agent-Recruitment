@@ -1347,3 +1347,26 @@ class AdminAlert(Base):
         UniqueConstraint("incident_id", "escalation_number", "recipient", name="uq_admin_alert"),
         CheckConstraint("status IN ('PENDING','SENT','FAILED','FALLBACK_LOGGED','CANCELLED')", name="ck_admin_alert_status"),
     )
+
+
+class CandidatePolicyAgreement(Base):
+    """Versioned, candidate-specific VTAB Square Policy Agreement PDF + immutable approved terms snapshot."""
+    __tablename__ = "candidate_policy_agreements"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # POL-...
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    policy_version: Mapped[int] = mapped_column(Integer, default=1)
+    master_template_version: Mapped[str] = mapped_column(String(64), default="vtab-policy-master-v1")
+    employment_type: Mapped[str] = mapped_column(String(32), default="Internship")
+    status: Mapped[str] = mapped_column(String(24), default="APPROVED")  # APPROVED | SUPERSEDED
+    terms_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    storage_key: Mapped[str] = mapped_column(String(512), default="")
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    sha256: Mapped[str] = mapped_column(String(64), default="")
+    approved_by: Mapped[str] = mapped_column(String(320), default="")
+    approved_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    __table_args__ = (
+        UniqueConstraint("application_id", "policy_version", name="uq_policy_agreement_app_version"),
+        CheckConstraint("status IN ('APPROVED','SUPERSEDED')", name="ck_policy_agreement_status"),
+        CheckConstraint("employment_type IN ('Internship','FTE')", name="ck_policy_agreement_emp_type"),
+    )

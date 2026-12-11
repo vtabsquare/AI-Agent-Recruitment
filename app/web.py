@@ -282,12 +282,26 @@ def _application_detail(ctx: AppContext, app_id: str) -> dict[str, Any] | None:
                 "overall_summary": out.get("overall_summary") or "",
             }
         onboarding = onboarding_view(s, ctx, a, interview_completed=interview_completed)
+        from app.agents.policy_agreement import get_active_policy_agreement
+        _ag = get_active_policy_agreement(s, a.id)
+        policy_agreement = {
+            "approved": _ag is not None,
+            "id": _ag.id if _ag else None,
+            "version": _ag.policy_version if _ag else 0,
+            "master_template_version": _ag.master_template_version if _ag else "vtab-policy-master-v1",
+            "employment_type": _ag.employment_type if _ag else "",
+            "filename": _ag.filename if _ag else "",
+            "approved_by": _ag.approved_by if _ag else "",
+            "approved_at": _ag.approved_at.strftime("%Y-%m-%d %H:%M UTC") if (_ag and _ag.approved_at) else "",
+            "terms": dict(_ag.terms_json or {}) if _ag else {"designation": (job.title if job else "")},
+        }
         ai_eval = _ai_evaluation_view(ctx, a, phase3)
         return {
             "ai_eval": ai_eval,
             "scheduling": scheduling,
             "phase3": phase3,
             "onboarding": onboarding,
+            "policy_agreement": policy_agreement,
             "eval_summary": eval_summary,
             "app": a,
             "std": std,
@@ -3555,6 +3569,81 @@ def create_app(
         if res.get("unchanged"):
             return _action_done(app_id, f"Status is already {status} - nothing changed.")
         return _action_done(app_id, f"Joining status updated to {status}.")
+
+    @app.post("/dashboard/{app_id}/policy-agreement/approve")
+    def dashboard_approve_policy_agreement(
+        request: Request,
+        app_id: str,
+        employment_type: str = Form(""),
+        designation: str = Form(""),
+        internship_months: str = Form(""),
+        internship_compensation: str = Form(""),
+        training_months: str = Form(""),
+        stipend: str = Form(""),
+        probation_months: str = Form(""),
+        probation_salary: str = Form(""),
+        post_probation_months: str = Form(""),
+        post_probation_salary: str = Form(""),
+        work_start_time: str = Form(""),
+        work_end_time: str = Form(""),
+        work_location: str = Form(""),
+        leave_policy: str = Form(""),
+        salary_payout_day: str = Form(""),
+        resignation_threshold_months: str = Form(""),
+        early_resignation_penalty_months: str = Form(""),
+        notice_period_days: str = Form(""),
+        notice_failure_penalty_months: str = Form(""),
+    ):
+        """HR configures and approves candidate-specific policy terms and generates a versioned PDF."""
+        from app.agents.policy_agreement import approve_and_generate_policy_agreement
+        raw_terms = {
+            "employment_type": employment_type,
+            "designation": designation,
+            "internship_months": internship_months,
+            "internship_compensation": internship_compensation,
+            "training_months": training_months,
+            "stipend": stipend,
+            "probation_months": probation_months,
+            "probation_salary": probation_salary,
+            "post_probation_months": post_probation_months,
+            "post_probation_salary": post_probation_salary,
+            "work_start_time": work_start_time,
+            "work_end_time": work_end_time,
+            "work_location": work_location,
+            "leave_policy": leave_policy,
+            "salary_payout_day": salary_payout_day,
+            "resignation_threshold_months": resignation_threshold_months,
+            "early_resignation_penalty_months": early_resignation_penalty_months,
+            "notice_period_days": notice_period_days,
+            "notice_failure_penalty_months": notice_failure_penalty_months,
+        }
+        err: str | None = None
+        ver = 1
+        with ctx.db.session() as s:
+            try:
+                ag = approve_and_generate_policy_agreement(ctx, s, app_id, raw_terms, actor="recruiter")
+                ver = ag.policy_version
+            except ValueError as e:
+                err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
+        return _action_done(app_id, f"Policy Agreement v{ver} approved and generated.")
+
+    @app.get("/dashboard/{app_id}/policy-agreement.pdf")
+    def dashboard_download_policy_agreement_pdf(app_id: str):
+        """Download the active approved candidate-specific Policy Agreement PDF (strictly scoped to app_id)."""
+        from app.agents.policy_agreement import get_active_policy_agreement
+        with ctx.db.session() as s:
+            ag = get_active_policy_agreement(s, app_id)
+            if not ag or ag.application_id != app_id or not ag.storage_key:
+                raise HTTPException(status_code=404, detail="No approved policy agreement found for this candidate")
+            pdf_bytes = ctx.storage.get(ag.storage_key)
+            fname = ag.filename or f"Policy_Agreement_{app_id}_v{ag.policy_version}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{fname}"'},
+        )
 
     @app.post("/dashboard/{app_id}/onboarding/policy")
     def dashboard_record_policy_decision(request: Request, app_id: str, background_tasks: BackgroundTasks,
