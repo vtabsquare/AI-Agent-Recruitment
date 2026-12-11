@@ -1027,7 +1027,18 @@ def create_app(
         if docs:
             s.execute(sql_delete(CandidateDocument).where(CandidateDocument.application_id == app_id))
 
-        for cls in (ScreeningResult, ApprovalRequest, ConversationContext, EmailOutbox, AgentTask, m.EmailThread):
+        for model_cls in (m.CandidatePolicyAgreement, m.CandidateOfferLetter):
+            for key in s.scalars(select(model_cls.storage_key).where(model_cls.application_id == app_id)).all():
+                if key:
+                    try:
+                        ctx.storage.delete(key)
+                    except Exception as exc:
+                        log.warning("Could not delete %s storage object %s for %s: %s", model_cls.__name__, key, app_id, exc)
+
+        for cls in (
+            ScreeningResult, ApprovalRequest, ConversationContext, EmailOutbox, AgentTask, m.EmailThread,
+            m.CandidatePolicyAgreement, m.CandidateOfferLetter,
+        ):
             s.execute(sql_delete(cls).where(cls.application_id == app_id))
 
         # Phase 4 (Onboarding, Admin Decisions, Evaluation Runs, Recovery) -> Phase 3 (Interview Sessions)

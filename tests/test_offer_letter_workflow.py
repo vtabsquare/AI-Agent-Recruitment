@@ -169,3 +169,13 @@ def test_offer_letter_reject_terminates_onboarding_and_notifies_recruiter(h):
     ).status_code == 400
     assert c.get(reject_path).status_code == 200
     assert len(h.outbox("recruiter_offer_notice")) == 1
+
+    # Deleting candidate with both CandidatePolicyAgreement and CandidateOfferLetter succeeds cleanly (no FK error)
+    r_del = c.post(
+        f"/dashboard/{app.id}/delete",
+        data={"reviewer": h.ctx.settings.approver_allowlist[0]},
+        follow_redirects=False,
+    )
+    assert r_del.status_code == 303
+    with h.ctx.db.session() as s:
+        assert s.get(Application, app.id) is None
