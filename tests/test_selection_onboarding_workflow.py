@@ -171,7 +171,8 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
 
     dash_html = c.get(f"/dashboard/{app.id}").text
     assert "7. Onboarding Details" not in dash_html
-    assert "7. Onboarded" in dash_html and "8. Joined" not in dash_html
+    assert "4. Policy Document" in dash_html and "8. Offer Letter Release" in dash_html
+    assert "9. Onboarded" in dash_html and "10. Joined" not in dash_html
     assert "Confirmed Onboarding Summary:" in dash_html
 
     # 6. Recruiter approves & sends final onboarding email -> Onboarded + exact message

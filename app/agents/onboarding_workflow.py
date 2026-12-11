@@ -912,17 +912,21 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
             "note": uploaded.get("note") or "",
         })
 
-    # Determine 8-step UI progression (Document Verification -> Onboarded -> Joined)
+    # Determine 9-step UI progression (Policy Document -> Documents Pending -> Document Verification -> Offer Letter Release -> Onboarded)
     cur = wf.get("status") or ("Recruiter Approval Pending" if interview_completed else "")
     step_num = 1
-    if wf.get("rejected_at"):
-        step_num = 3
-    elif cur == "Joined":
+    if wf.get("offer_rejected_at") or cur == "Offer Rejected":
         step_num = 8
-    elif cur in ("Onboarded", "Joining Instructions Sent", "Joining Confirmed") or wf.get("documents_verified"):
-        step_num = 7
+    elif wf.get("rejected_at"):
+        step_num = 3
+    elif cur in ("Onboarded", "Joining Instructions Sent", "Joining Confirmed", "Joined") or wf.get("onboarded_at"):
+        step_num = 9
+    elif cur in ("Offer Sent", "Offer Accepted") or wf.get("documents_verified"):
+        step_num = 8
     elif wf.get("documents_submitted") or cur == "Documents Submitted":
         step_num = 6
+    elif wf.get("policy_status") == POLICY_ACCEPTED or cur == "Policy Accepted" or (wf.get("selected_at") and not wf.get("policy_status")):
+        step_num = 5
     elif wf.get("selected_at") or cur in ("Selected", "Documents Pending"):
         step_num = 4
     elif interview_completed:
@@ -933,16 +937,25 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
         {"n": 2, "label": "Manual Review" if cur == "Manual Review" or wf.get("ai_routed_session")
                           and (wf.get("ai_evaluation") or {}).get("manual_review_required")
          else "Recruiter Approval Pending"},
-        {"n": 3, "label": "Rejected" if wf.get("rejected_at") else "Selected"},
-        {"n": 4, "label": "Documents Pending"},
-        {"n": 5, "label": "Documents Submitted"},
-        {"n": 6, "label": "Document Verification"},
-        {"n": 7, "label": "Onboarded"},
+        {"n": 3, "label": "Rejected" if (wf.get("rejected_at") and not wf.get("offer_rejected_at")) else "Selected"},
+        {"n": 4, "label": "Policy Document"},
+        {"n": 5, "label": "Documents Pending"},
+        {"n": 6, "label": "Documents Submitted"},
+        {"n": 7, "label": "Document Verification"},
+        {"n": 8, "label": "Offer Letter Release"},
+        {"n": 9, "label": "Onboarded"},
     ]
     for st_item in nine_steps:
-        if wf.get("rejected_at") and st_item["n"] > 3:
+        if wf.get("offer_rejected_at") or cur == "Offer Rejected":
+            if st_item["n"] < 8:
+                st_item["state"] = "done"
+            elif st_item["n"] == 8:
+                st_item["state"] = "rejected"
+            else:
+                st_item["state"] = "locked"
+        elif wf.get("rejected_at") and st_item["n"] > 3:
             st_item["state"] = "locked"
-        elif st_item["n"] < step_num or (step_num >= 7 and st_item["n"] == 7):
+        elif st_item["n"] < step_num or (step_num >= 9 and st_item["n"] == 9):
             st_item["state"] = "done"
         elif st_item["n"] == step_num:
             st_item["state"] = "rejected" if (wf.get("rejected_at") and st_item["n"] == 3) else "active"

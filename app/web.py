@@ -3748,8 +3748,10 @@ def create_app(
                 title="Policy Accepted",
                 message=(
                     "Thank you! Your policy acceptance has been recorded and the Document Verification email "
-                    f"has been sent to your inbox. You can also upload your documents directly here: {upload_url}"
+                    "has been sent to your inbox. You can upload your documents directly using the button below."
                 ),
+                cta_url=upload_url,
+                cta_label="Open Document Upload Portal",
             ))
         return HTMLResponse(_candidate_status_page(
             ok=True,
@@ -4016,21 +4018,29 @@ def _expired_scheduling_page(*, candidate_name: str = "", job_title: str = "",
 </html>"""
 
 
-def _candidate_status_page(*, ok: bool, title: str, message: str) -> str:
+def _candidate_status_page(*, ok: bool, title: str, message: str, cta_url: str = "", cta_label: str = "") -> str:
     import html
     color = "#065f46" if ok else "#991b1b"
     bg = "#ecfdf5" if ok else "#fef2f2"
     border = "#a7f3d0" if ok else "#fecaca"
+    cta_html = ""
+    if cta_url and cta_label:
+        cta_html = (
+            f'<div style="margin-top:14px;"><a href="{html.escape(cta_url)}" '
+            'style="display:inline-block;padding:10px 18px;border-radius:8px;background:#0b2e6b;color:#fff;'
+            f'text-decoration:none;font-weight:600;font-size:0.92rem;">{html.escape(cta_label)}</a></div>'
+        )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VTAB Square Recruitment</title><link rel="icon" type="image/svg+xml" href="/favicon.svg" /><link rel="shortcut icon" href="/favicon.ico" /></head>
 <body style="margin:0;padding:40px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f7fb;color:#182230;">
-  <div style="max-width:540px;margin:0 auto;background:#fff;border:1px solid #dce3ec;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,0.05);">
+  <div style="max-width:540px;margin:0 auto;background:#fff;border:1px solid #dce3ec;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,0.05);box-sizing:border-box;">
     <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#2563eb;font-weight:700;margin-bottom:8px;">VTAB Square Recruitment</div>
-    <div style="padding:16px 18px;border-radius:8px;background:{bg};border:1px solid {border};color:{color};margin-bottom:16px;">
+    <div style="padding:16px 18px;border-radius:8px;background:{bg};border:1px solid {border};color:{color};margin-bottom:16px;overflow-wrap:anywhere;word-break:break-word;">
       <h2 style="margin:0 0 8px;font-size:1.2rem;">{html.escape(title)}</h2>
-      <p style="margin:0;font-size:0.95rem;line-height:1.5;">{html.escape(message)}</p>
+      <p style="margin:0;font-size:0.95rem;line-height:1.5;overflow-wrap:anywhere;word-break:break-word;">{html.escape(message)}</p>
+      {cta_html}
     </div>
     <p style="margin:0;font-size:0.85rem;color:#64748b;">You may safely close this window. Our recruitment team will reach out to you via email.</p>
   </div>
