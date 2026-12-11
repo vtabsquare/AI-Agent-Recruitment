@@ -1370,3 +1370,30 @@ class CandidatePolicyAgreement(Base):
         CheckConstraint("status IN ('APPROVED','SUPERSEDED')", name="ck_policy_agreement_status"),
         CheckConstraint("employment_type IN ('Internship','FTE')", name="ck_policy_agreement_emp_type"),
     )
+
+
+class CandidateOfferLetter(Base):
+    """Automated, versioned, candidate-specific VTAB Square Offer Letter PDF and candidate decision tracking."""
+    __tablename__ = "candidate_offer_letters"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # OFR-...
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    offer_version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(24), default="SENT")  # SENT | ACCEPTED | REJECTED | EXPIRED | SUPERSEDED
+    details_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    storage_key: Mapped[str] = mapped_column(String(512), default="")
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    sha256: Mapped[str] = mapped_column(String(64), default="")
+    outbox_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(320), default="")
+    issued_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    __table_args__ = (
+        UniqueConstraint("application_id", "offer_version", name="uq_offer_letter_app_version"),
+        CheckConstraint(
+            "status IN ('SENT','ACCEPTED','REJECTED','EXPIRED','SUPERSEDED')",
+            name="ck_offer_letter_status",
+        ),
+    )

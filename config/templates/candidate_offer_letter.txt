@@ -1,0 +1,26 @@
+version: offer-letter-v1
+subject: Official Offer Letter - {job_title} - {company_name}
+optional: context_footer
+---
+Dear {candidate_name},
+
+Congratulations! Following the successful verification of your documents, we are pleased to present your official Offer Letter for the position of {job_title} ({employment_type}) at {company_name}.
+
+Offer Summary:
+- Offer ID          : {offer_id}
+- Designation       : {job_title}
+- Joining Date      : {joining_date}
+- Work Location     : {work_location}
+- Reporting Manager : {reporting_manager}
+- Compensation      : {compensation_summary}
+
+Please review the attached Offer Letter PDF carefully and confirm your decision using one of the options below (valid until {expires_at}):
+
+ACCEPT OFFER: {offer_accept_url}
+REJECT OFFER: {offer_reject_url}
+
+For any questions, please reach out to {hr_contact_email}.
+
+Warm regards,
+{company_name} HR & Onboarding Team
+{context_footer}

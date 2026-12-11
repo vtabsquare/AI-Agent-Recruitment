@@ -281,6 +281,11 @@ def _m0015_candidate_policy_agreements(engine: Engine) -> None:
     models.Base.metadata.create_all(engine, tables=[models.Base.metadata.tables["candidate_policy_agreements"]])
 
 
+def _m0016_candidate_offer_letters(engine: Engine) -> None:
+    """Automated Offer Letter Generation & Decision Tracking: candidate_offer_letters table."""
+    models.Base.metadata.create_all(engine, tables=[models.Base.metadata.tables["candidate_offer_letters"]])
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0001", "Phase 1 initial schema (16 tables + constraints)", _m0001_initial),
     ("0002", "Add body_html column to email_outbox", _m0002_outbox_html),
@@ -299,6 +304,7 @@ MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0013", "Email thread consolidation (email_threads + outbox thread columns)", _m0013_email_threads),
     ("0014", "Five interview question sections (wider question_category)", _m0014_question_category_width),
     ("0015", "Dynamic candidate-specific policy agreements (versioned)", _m0015_candidate_policy_agreements),
+    ("0016", "Automated offer letter generation and decision tracking", _m0016_candidate_offer_letters),
 ]
 
 

@@ -3645,6 +3645,22 @@ def create_app(
             headers={"Content-Disposition": f'inline; filename="{fname}"'},
         )
 
+    @app.get("/dashboard/{app_id}/offer-letter.pdf")
+    def dashboard_download_offer_letter_pdf(app_id: str):
+        """Download the active candidate-specific Offer Letter PDF (strictly scoped to app_id)."""
+        from app.agents.offer_letter import get_active_offer_letter
+        with ctx.db.session() as s:
+            ofr = get_active_offer_letter(s, app_id)
+            if not ofr or ofr.application_id != app_id or not ofr.storage_key:
+                raise HTTPException(status_code=404, detail="No offer letter generated for this candidate yet")
+            pdf_bytes = ctx.storage.get(ofr.storage_key)
+            fname = ofr.filename or f"Offer_Letter_{app_id}_v{ofr.offer_version}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{fname}"'},
+        )
+
     @app.post("/dashboard/{app_id}/onboarding/policy")
     def dashboard_record_policy_decision(request: Request, app_id: str, background_tasks: BackgroundTasks,
                                          decision: str = Form(...)):
@@ -3728,6 +3744,67 @@ def create_app(
             ok=True,
             title="Response Recorded",
             message="Thank you for letting us know. Your recruitment process has been closed and our HR team has been notified.",
+        ))
+
+    @app.get("/candidate/offer/respond", response_class=HTMLResponse)
+    def candidate_offer_respond(background_tasks: BackgroundTasks, token: str = ""):
+        from app.agents.offer_letter import (
+            OFFER_ACCEPT,
+            apply_offer_decision,
+            verify_offer_decision_token,
+        )
+        from app.agents.onboarding_workflow import _dispatch_best_effort
+
+        parsed = verify_offer_decision_token(ctx, token)
+        if not parsed:
+            return HTMLResponse(
+                _candidate_status_page(
+                    ok=False,
+                    title="Invalid or Expired Offer Link",
+                    message="This offer response link is invalid or has expired. Please contact our HR team for assistance.",
+                ),
+                status_code=403,
+            )
+        app_id, offer_id, decision = parsed
+        try:
+            with ctx.db.session() as s:
+                app_obj = s.get(Application, app_id)
+                if not app_obj:
+                    return HTMLResponse(
+                        _candidate_status_page(ok=False, title="Not Found", message="Application not found."),
+                        status_code=404,
+                    )
+                res = apply_offer_decision(
+                    s,
+                    ctx,
+                    app_obj,
+                    offer_id,
+                    decision,
+                    actor=app_obj.reply_to_addr or "candidate",
+                )
+        except ValueError as e:
+            return HTMLResponse(
+                _candidate_status_page(ok=False, title="Offer Link Unavailable", message=str(e)),
+                status_code=400,
+            )
+
+        oids = res.get("outbox_ids") or []
+        if oids:
+            background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
+
+        if decision == OFFER_ACCEPT:
+            return HTMLResponse(_candidate_status_page(
+                ok=True,
+                title="Offer Accepted - Welcome Aboard!",
+                message=(
+                    "Thank you for accepting our offer! Your status has been updated to Onboarded and your "
+                    "official onboarding confirmation email has been sent to your registered inbox."
+                ),
+            ))
+        return HTMLResponse(_candidate_status_page(
+            ok=True,
+            title="Offer Declined",
+            message="Your decision to decline the offer has been recorded, our recruiter has been notified, and your onboarding workflow has been closed.",
         ))
 
     @app.get("/candidate/documents/{app_id}", response_class=HTMLResponse)

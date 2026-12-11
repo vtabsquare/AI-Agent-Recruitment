@@ -669,16 +669,17 @@ def _dispatch_one(ctx: AppContext, oid: str) -> bool:
             from app.domain.schemas import RawAttachment
             raw_atts: list[RawAttachment] = []
             for item in (row.attachment_paths or []):
-                p = Path(item.get("path", ""))
-                if not p.is_absolute():
+                raw_path = str(item.get("path") or "").strip()
+                p = Path(raw_path) if raw_path else None
+                if p is not None and not p.is_absolute():
                     p = st.local_storage_dir / p
-                data = p.read_bytes() if p.exists() else None
+                data = p.read_bytes() if (p is not None and p.is_file()) else None
                 if data is None and item.get("storage_key"):
                     data = ctx.storage.get(item["storage_key"])  # private object storage (e.g. Supabase)
                 if data is not None:
                     raw_atts.append(RawAttachment(
-                        filename=item.get("filename") or p.name,
-                        declared_mime=item.get("mime") or "application/pdf",
+                        filename=item.get("filename") or (p.name if p is not None else "attachment.pdf"),
+                        declared_mime=item.get("mime") or item.get("mime_type") or "application/pdf",
                         data=data,
                     ))
             if row.email_thread_id and not row.thread_id:

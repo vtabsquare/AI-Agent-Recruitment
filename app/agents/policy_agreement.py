@@ -322,8 +322,11 @@ def generate_policy_agreement_pdf(
                 y -= 13
         y -= 14
     page_streams.append("\n".join(p4))
+    return _build_pdf(page_streams)
 
-    # Assemble PDF bytes
+
+def _build_pdf(page_streams: list[str]) -> bytes:
+    """Assemble multi-page PDF 1.4 bytes from a list of content stream strings."""
     n_pages = len(page_streams)
     kids = " ".join(f"{5 + i * 2} 0 R" for i in range(n_pages))
     objects: list[bytes] = [

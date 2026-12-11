@@ -152,13 +152,23 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     )
     c.post(f"/candidate/documents/{app.id}/submit?token={tok}", follow_redirects=False)
 
-    # 5. Recruiter approves all 3 documents individually -> automatically moves to Onboarded & sends email
+    # 5. Recruiter approves all 3 documents individually -> automatically issues personalized Offer Letter
     for dk in ("aadhaar_card", "marksheet_10_12", "degree_certificate"):
         assert c.post(
             f"/dashboard/{app.id}/onboarding/verify-documents",
             data={"action": f"APPROVE_ONE:{dk}", "note": "Verified"},
             follow_redirects=False,
         ).status_code == 303
+    ofr_mails = h.outbox("candidate_offer_letter")
+    assert len(ofr_mails) == 1 and ofr_mails[0].status == "SENT"
+
+    # 5b. Candidate clicks ACCEPT OFFER -> automatically moves to Onboarded & sends email
+    import re
+    accept_url = re.search(r"ACCEPT OFFER:\s*(\S+)", ofr_mails[0].body_text).group(1)
+    accept_path = accept_url.split("8000", 1)[1] if "8000" in accept_url else accept_url
+    assert c.get(accept_path).status_code == 200
+    h.run()
+
     dash_html = c.get(f"/dashboard/{app.id}").text
     assert "7. Onboarding Details" not in dash_html
     assert "7. Onboarded" in dash_html and "8. Joined" not in dash_html

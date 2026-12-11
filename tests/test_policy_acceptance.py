@@ -281,7 +281,18 @@ def test_onboarding_waits_for_policy_acceptance_then_completes(h):
 
     _reply(h, "YES, I AM INTERESTED")
     wf = _wf(h, app.id)
-    assert wf["policy_status"] == "Accepted" and wf.get("onboarded_at")
+    assert wf["policy_status"] == "Accepted" and wf["status"] == "Offer Sent"
+    ofr_mail = h.outbox("candidate_offer_letter", to=CAND)
+    assert len(ofr_mail) == 1 and ofr_mail[0].status == "SENT"
+
+    # Candidate accepts the Offer Letter -> automatically onboarded
+    import re
+    accept_url = re.search(r"ACCEPT OFFER:\s*(\S+)", ofr_mail[0].body_text).group(1)
+    accept_path = accept_url.split("8000", 1)[1] if "8000" in accept_url else accept_url
+    assert c.get(accept_path).status_code == 200
+    h.run()
+    wf = _wf(h, app.id)
+    assert wf.get("onboarded_at")
     onb = h.outbox("candidate_officially_onboarded", to=CAND)
     assert len(onb) == 1 and onb[0].status == "SENT"
 

@@ -1,0 +1,171 @@
+"""Tests for Automated Offer Letter Generation, Acceptance/Rejection, and Onboarding Workflow."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import io
+import json
+import re
+import time
+
+import pytest
+from pypdf import PdfReader
+
+from app.agents.offer_letter import OFFER_ACCEPT, sign_offer_decision_token
+from app.agents.onboarding_workflow import candidate_documents_url
+from app.db.models import Application, CandidateOfferLetter
+from tests.phase4_helpers import HARNESS_KW, candidate_reply, client, complete_interview
+
+SAMPLE_PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
+
+
+@pytest.fixture
+def h(make_harness, tmp_path):
+    pol = tmp_path / "policies"
+    pol.mkdir()
+    (pol / "Code_of_Conduct.pdf").write_bytes(SAMPLE_PDF)
+    return make_harness(**{**HARNESS_KW, "ai_autopilot_enabled": False, "policy_documents_dir": pol})
+
+
+def _auth_client(h):
+    c = client(h)
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"role": "recruiter", "exp": int(time.time()) + 3600}).encode()
+    ).decode().rstrip("=")
+    sig = hmac.new(h.ctx.settings.approval_secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    c.cookies.set("vtab_recruiter_session", f"{payload}.{sig}")
+    return c
+
+
+def _advance_to_verified_docs(h, c):
+    app, _ = complete_interview(h)
+    assert c.post(f"/dashboard/{app.id}/select", follow_redirects=False).status_code == 303
+    candidate_reply(h, "YES, I AM INTERESTED", template="candidate_policy_offer")
+
+    with h.ctx.db.session() as s:
+        doc_url = candidate_documents_url(h.ctx, s.get(Application, app.id))
+    tok = doc_url.split("token=")[1]
+    for key in ("aadhaar_card", "marksheet_10_12", "degree_certificate"):
+        assert c.post(
+            f"/candidate/documents/{app.id}/upload?token={tok}",
+            data={"doc_key": key},
+            files={"file": (f"{key}.pdf", SAMPLE_PDF, "application/pdf")},
+            follow_redirects=False,
+        ).status_code == 303
+    assert c.post(f"/candidate/documents/{app.id}/submit?token={tok}", follow_redirects=False).status_code == 303
+
+    # Offer letter MUST NOT be issued before recruiter approves documents
+    assert not h.outbox("candidate_offer_letter")
+    assert c.get(f"/dashboard/{app.id}/offer-letter.pdf").status_code == 404
+
+    assert c.post(
+        f"/dashboard/{app.id}/onboarding/verify-documents",
+        data={"action": "APPROVE", "note": "All verified"},
+        follow_redirects=False,
+    ).status_code == 303
+    h.run()
+    return app
+
+
+def test_offer_letter_accept_triggers_onboarding_and_prevents_duplicates(h):
+    c = _auth_client(h)
+    app = _advance_to_verified_docs(h, c)
+
+    # Personalized offer letter email sent with PDF attachment & ACCEPT/REJECT buttons
+    ofr_mails = h.outbox("candidate_offer_letter")
+    assert len(ofr_mails) == 1 and ofr_mails[0].status == "SENT"
+    body = ofr_mails[0].body_text
+    assert "ACCEPT OFFER:" in body and "REJECT OFFER:" in body
+    assert len(ofr_mails[0].attachment_paths) == 1
+
+    # Verify PDF content is personalized and never hardcodes Mohammed Yasin
+    pdf_resp = c.get(f"/dashboard/{app.id}/offer-letter.pdf")
+    assert pdf_resp.status_code == 200
+    pdf_txt = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf_resp.content)).pages)
+    assert "Priya Raman" in pdf_txt
+    assert "Mohammed Yasin" not in pdf_txt
+    assert "Janakiammal Estate" not in pdf_txt
+    assert "Vignesh Raja S" not in pdf_txt
+
+    # Duplicate document approval does not issue a second offer letter
+    assert c.post(
+        f"/dashboard/{app.id}/onboarding/verify-documents",
+        data={"action": "APPROVE"},
+        follow_redirects=False,
+    ).status_code == 303
+    assert len(h.outbox("candidate_offer_letter")) == 1
+
+    # Expired / tampered token rejected safely
+    assert c.get("/candidate/offer/respond?token=tampered.sig").status_code == 403
+    with h.ctx.db.session() as s:
+        ofr = s.query(CandidateOfferLetter).filter_by(application_id=app.id).one()
+        expired_tok = sign_offer_decision_token(h.ctx, app.id, ofr.id, OFFER_ACCEPT, ttl_seconds=-10)
+    assert c.get(f"/candidate/offer/respond?token={expired_tok}").status_code == 403
+
+    # Candidate clicks ACCEPT OFFER -> Offer Accepted -> Onboarded + official onboarding email + recruiter notice
+    accept_url = re.search(r"ACCEPT OFFER:\s*(\S+)", body).group(1)
+    accept_path = accept_url.split("8000", 1)[1] if "8000" in accept_url else accept_url
+    r_acc = c.get(accept_path)
+    assert r_acc.status_code == 200 and "Offer Accepted" in r_acc.text
+    h.run()
+
+    with h.ctx.db.session() as s:
+        fresh_app = s.get(Application, app.id)
+        wf = fresh_app.profile_snapshot["onboarding_workflow"]
+        assert wf["status"] == "Onboarded"
+        assert wf["offer_status"] == "ACCEPTED"
+        assert wf.get("onboarded_at")
+        assert s.get(CandidateOfferLetter, ofr.id).status == "ACCEPTED"
+
+    onb_mails = h.outbox("candidate_officially_onboarded")
+    assert len(onb_mails) == 1 and onb_mails[0].status == "SENT"
+    assert len(onb_mails[0].attachment_paths) >= 1  # policy + offer documents attached
+    assert len(h.outbox("recruiter_status_notification")) == 1
+
+    # Repeated click on ACCEPT OFFER is idempotent (no duplicate onboarding email)
+    assert c.get(accept_path).status_code == 200
+    assert len(h.outbox("candidate_officially_onboarded")) == 1
+
+
+def test_offer_letter_reject_terminates_onboarding_and_notifies_recruiter(h):
+    c = _auth_client(h)
+    app = _advance_to_verified_docs(h, c)
+
+    body = h.outbox("candidate_offer_letter")[0].body_text
+    reject_url = re.search(r"REJECT OFFER:\s*(\S+)", body).group(1)
+    reject_path = reject_url.split("8000", 1)[1] if "8000" in reject_url else reject_url
+
+    r_rej = c.get(reject_path)
+    assert r_rej.status_code == 200 and "Offer Declined" in r_rej.text
+    h.run()
+
+    with h.ctx.db.session() as s:
+        fresh_app = s.get(Application, app.id)
+        wf = fresh_app.profile_snapshot["onboarding_workflow"]
+        assert wf["status"] == "Offer Rejected"
+        assert wf["offer_status"] == "REJECTED"
+        assert not wf.get("onboarded_at")
+        ofr = s.query(CandidateOfferLetter).filter_by(application_id=app.id).one()
+        assert ofr.status == "REJECTED"
+
+    # No onboarding confirmation email sent; recruiter notified
+    assert not h.outbox("candidate_officially_onboarded")
+    rec_ofr = h.outbox("recruiter_offer_notice")
+    assert len(rec_ofr) == 1 and rec_ofr[0].status == "SENT"
+    assert "REJECTED" in rec_ofr[0].body_text
+
+    # Onboarding workflow is locked (manual approve-send and repeated reject are safe)
+    assert c.post(
+        f"/dashboard/{app.id}/onboarding/approve-send",
+        data={
+            "role_designation": "Data Analyst",
+            "joining_date": "2027-01-15",
+            "work_location": "Remote",
+            "reporting_manager": "HR",
+            "onboarding_instructions": "Report",
+            "hr_contact_email": "hr@vtabsquare.com",
+        },
+    ).status_code == 400
+    assert c.get(reject_path).status_code == 200
+    assert len(h.outbox("recruiter_offer_notice")) == 1

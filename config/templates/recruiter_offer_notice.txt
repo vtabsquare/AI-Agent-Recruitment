@@ -1,0 +1,20 @@
+version: v1
+subject: Offer {notice_title}: {candidate_name} - {job_title} [{application_ref}]
+---
+Dear Recruiter,
+
+{notice_body}
+
+Offer & Candidate Details:
+- Offer ID       : {offer_id}
+- Candidate      : {candidate_name}
+- Candidate Email: {candidate_email}
+- Applied Role   : {job_title}
+- Application ID : {application_ref}
+- Offer Status   : {offer_status}
+- Updated At     : {updated_at}
+
+Open in Recruitment Dashboard: {dashboard_url}
+
+Regards,
+{company_name} Recruitment System
