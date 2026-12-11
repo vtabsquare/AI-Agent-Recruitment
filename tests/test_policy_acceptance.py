@@ -15,7 +15,7 @@ from app.agents.policy_acceptance import (
     ACCEPT, AMBIGUOUS, DECLINE, apply_policy_decision, classify_policy_reply,
 )
 from app.db.models import Application, EmailMessage
-from app.services.plain_email import plain_text_to_html
+from app.services.plain_email import plain_text_to_html, render_email_html
 from tests.phase4_helpers import HARNESS_KW, client, complete_interview
 from tests.test_live_jitsi_interview import ADMIN, CAND
 
@@ -116,6 +116,30 @@ def test_universal_html_formats_headings_labels_dividers_and_links():
     assert '<strong style="color:#0f172a;font-size:15px;">Reference details</strong>' in out
 
 
+def test_premium_email_ui_adapts_per_purpose():
+    invite_html = render_email_html(
+        "Dear Kavya,\n\nRole : Data Analyst\nJoin link : https://meet.example/abc\n\nPlease choose a slot within 24 hours.\n",
+        subject="Interview Invitation",
+        template_key="sched_candidate_offer",
+        company_name="VTAB Square",
+    )
+    assert "background-color:#ffffff" in invite_html
+    assert "VTAB Square" in invite_html
+    assert "#0b2e6b" in invite_html
+    assert "You're Invited to an Interview" in invite_html
+    assert ">Join link</a>" in invite_html
+    assert "border-left:3px solid #d97706" in invite_html
+    assert "<table" not in invite_html
+
+    onb_html = render_email_html(
+        "Dear Kavya,\n\nConfirmed Onboarding Summary:\n- Joining Date : 2027-01-15\n",
+        subject="Onboarded",
+        template_key="candidate_officially_onboarded",
+    )
+    assert "You Are Officially Onboarded" in onb_html
+    assert "HR &amp; Onboarding" in onb_html
+
+
 # ----------------------------------------------------------------------------- email content
 def test_doc_verification_email_is_plain_text_with_policy_attached(h):
     app, c = _selected(h)
@@ -144,7 +168,7 @@ def test_doc_verification_email_is_plain_text_with_policy_attached(h):
     h.run()
     doc = h.outbox("candidate_doc_verification", to=CAND)[-1]
     assert doc.status == "SENT"
-    assert "<table" not in doc.body_html and "border-radius" not in doc.body_html
+    assert "<table" not in doc.body_html and "background-color:#ffffff" in doc.body_html and "VTAB Square" in doc.body_html
     for needle in ("Aadhaar Card", "Degree / Graduation Certificate", "/candidate/documents/", app.id):
         assert needle in doc.body_text, needle
     assert _wf(h, app.id)["policy_status"] == "Accepted"

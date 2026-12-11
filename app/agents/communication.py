@@ -25,7 +25,7 @@ from app.domain.states import AppState
 from app.integrations.mail_base import MailAuthError, MailPermanentError
 from app.logging_setup import correlation_id_var, emit_activity, get_logger, log_context
 from app.services.events_bus import publish_status
-from app.services.plain_email import context_footer, plain_text_to_html
+from app.services.plain_email import context_footer, plain_text_to_html, render_email_html
 from app.services.settings_store import OUTBOUND_PAUSED, get_setting
 from app.services.workflow import audit, backoff_seconds, record_event, transition
 
@@ -329,7 +329,7 @@ def enqueue_email(
         version, subject, body = render(st.templates_dir, template_key, variables)
     body = _with_context_footer(s, ctx, application, body, variables, to_addr)
     # Spec 1: emails are plain text; the HTML part is the same text with clickable links (no cards).
-    body_html = plain_text_to_html(body)
+    body_html = render_email_html(body, subject=subject, template_key=template_key, company_name=st.company_name)
     domain = st.mailbox.split("@")[-1]
     rfc_msg_id = make_msgid(domain=domain)
     email_thread_id: str | None = None
@@ -540,7 +540,10 @@ def _dispatch_group(ctx: AppContext, oids: list[str]) -> int:
         if len(valid_rows) == 1:
             out = OutgoingEmail(
                 to_addr=first_row.to_addr, subject=first_row.subject, body_text=first_row.body_text,
-                body_html=plain_text_to_html(first_row.body_text), rfc822_message_id=first_row.rfc822_message_id,
+                body_html=render_email_html(
+                    first_row.body_text, subject=first_row.subject,
+                    template_key=first_row.template_key, company_name=st.company_name,
+                ), rfc822_message_id=first_row.rfc822_message_id,
                 thread_id=first_row.thread_id, in_reply_to=first_row.in_reply_to,
                 references=first_row.references, outbox_id=first_row.id,
                 attachments=_load_attachments(ctx, first_row),
@@ -564,7 +567,9 @@ def _dispatch_group(ctx: AppContext, oids: list[str]) -> int:
                 to_addr=first_row.to_addr,
                 subject=subj,
                 body_text=merged_text,
-                body_html=plain_text_to_html(merged_text),
+                body_html=render_email_html(
+                    merged_text, subject=subj, template_key=first_row.template_key, company_name=st.company_name,
+                ),
                 rfc822_message_id=valid_rows[-1].rfc822_message_id,
                 thread_id=first_row.thread_id,
                 in_reply_to=first_row.in_reply_to,
@@ -682,7 +687,10 @@ def _dispatch_one(ctx: AppContext, oid: str) -> bool:
                     row.thread_id = eth.provider_thread_id
             # HTML is always derived from the plain text, also for rows queued outside enqueue_email.
             out = OutgoingEmail(to_addr=row.to_addr, subject=row.subject, body_text=row.body_text,
-                                body_html=plain_text_to_html(row.body_text),
+                                body_html=render_email_html(
+                                    row.body_text, subject=row.subject,
+                                    template_key=row.template_key, company_name=st.company_name,
+                                ),
                                 rfc822_message_id=row.rfc822_message_id, thread_id=row.thread_id,
                                 in_reply_to=row.in_reply_to, references=row.references, outbox_id=row.id,
                                 attachments=raw_atts)

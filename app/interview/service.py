@@ -52,7 +52,7 @@ from app.interview.question_bank import (
 )
 from app.interview.sandbox import SandboxExecutionService, detect_installed_runtimes
 from app.interview.tokens import sign_interview_token, token_sha256
-from app.services.plain_email import plain_text_to_html
+from app.services.plain_email import render_email_html
 
 
 def _utcnow() -> datetime:
@@ -384,7 +384,12 @@ class InterviewService:
                 f"If you have any questions, reply to this email.\n\n"
                 f"Kind regards,\n{company} Recruitment Team\n"
             )
-            body_html = plain_text_to_html(body_text)
+            body_html = render_email_html(
+                body_text,
+                subject=f"Your Interview Workspace – {job.title} at {self.ctx.settings.company_name}",
+                template_key="phase3_interview_invitation",
+                company_name=self.ctx.settings.company_name,
+            )
             s.add(
                 EmailOutbox(
                     id=_new_id("OUT"),
@@ -1276,7 +1281,12 @@ class InterviewService:
             f"AI evaluations are evidence-based summaries for authorized human review only.\n\n"
             f"Regards,\n{self.ctx.settings.company_name} Recruitment System\n"
         )
-        body_html = plain_text_to_html(body_text)
+        body_html = render_email_html(
+            body_text,
+            subject=f"Interview Report Ready – {cand_name} ({job_title})",
+            template_key="phase3_admin_report",
+            company_name=self.ctx.settings.company_name,
+        )
         for admin_email in admins:
             idemp = f"p3-admin-report-{sess.id}-{admin_email}"
             if s.scalar(select(EmailOutbox).where(EmailOutbox.idempotency_key == idemp)):

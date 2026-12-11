@@ -86,6 +86,158 @@ def plain_text_to_html(text: str) -> str:
     )
 
 
+_EMAIL_HEADERS: dict[str, tuple[str, str, str]] = {
+    "acknowledgement": ("Application Received", "Thank you for applying. Our team is reviewing your profile.", "Recruitment Team"),
+    "shortlist": ("You've Been Shortlisted", "Your profile has advanced to the next stage of recruitment.", "Recruitment Team"),
+    "not_proceeding": ("Application Status Update", "An update regarding your recent application.", "Recruitment Team"),
+    "candidate_rejected": ("Application Status Update", "An update regarding your recent interview.", "Recruitment Team"),
+    "sched_candidate_offer": ("You're Invited to an Interview", "Please confirm your availability for the upcoming interview.", "Recruitment Team"),
+    "sched_candidate_confirmation": ("Interview Confirmed", "Your interview schedule and meeting details are ready below.", "Recruitment Team"),
+    "sched_candidate_confirmation_live": ("Interview Confirmed", "Your live video interview details and join link are below.", "Recruitment Team"),
+    "sched_candidate_reminder": ("Interview Slot Reminder", "Please choose your preferred interview time before the offer expires.", "Recruitment Team"),
+    "sched_interview_reminder": ("Upcoming Interview Reminder", "A quick reminder regarding your scheduled interview.", "Recruitment Team"),
+    "sched_interview_reminder_live": ("Upcoming Interview Reminder", "Your live video interview link and schedule are below.", "Recruitment Team"),
+    "phase3_interview_invitation": ("Your Interview Workspace Is Ready", "Open your secure workspace to begin your interview.", "Recruitment Team"),
+    "candidate_selected": ("Congratulations! You Have Been Selected", "We are excited to welcome you to the next stage.", "Recruitment Team"),
+    "candidate_policy_offer": ("Company Policy Review & Acceptance", "Please review the attached policy and confirm your interest below.", "HR & Onboarding"),
+    "candidate_doc_verification": ("Document Verification Required", "Please upload your mandatory verification documents.", "HR & Onboarding"),
+    "candidate_doc_correction": ("Document Correction Requested", "Please re-upload the requested document(s) to continue.", "HR & Onboarding"),
+    "candidate_officially_onboarded": ("You Are Officially Onboarded", "Welcome aboard! Review your confirmed onboarding details below.", "HR & Onboarding"),
+    "candidate_onboarding_initiated": ("Onboarding Initiated", "Your formal onboarding process has started.", "HR & Onboarding"),
+    "candidate_onboarding_status": ("Onboarding Status Update", "Here is the latest update on your onboarding progress.", "HR & Onboarding"),
+    "sched_admin_availability": ("Interview Availability Needed", "Please review and provide available interview slots.", "Recruiter Portal"),
+    "sched_admin_confirm": ("Confirm Interview Availability", "Review the detected interview slot(s) below.", "Recruiter Portal"),
+    "sched_admin_candidate_selected": ("Confirm Candidate Interview Slot", "A candidate has confirmed availability — review and finalize below.", "Recruiter Portal"),
+    "sched_interviewer_confirmation": ("Interview Confirmed", "Candidate profile summary and interview details are below.", "Recruiter Portal"),
+    "sched_interviewer_confirmation_live": ("Interview Confirmed – Candidate Profile", "Candidate profile, recruiter link, and resume are ready.", "Recruiter Portal"),
+    "consolidated_evaluation": ("Interview Evaluation Report", "Evidence-based AI evaluation and scores are ready for review.", "Recruiter Portal"),
+    "p4_evaluation_admin": ("Interview Evaluation – Action Required", "Please review the evaluation report and record your decision.", "Recruiter Portal"),
+    "phase3_admin_report": ("Interview Report Ready", "Candidate evaluation summary and PDF report are ready.", "Recruiter Portal"),
+    "recruiter_docs_submitted": ("Documents Submitted for Verification", "A candidate has uploaded their documents for your review.", "HR & Onboarding"),
+    "recruiter_policy_notice": ("Candidate Policy Response", "Automated notification of a candidate's policy decision.", "HR & Onboarding"),
+    "recruiter_status_notification": ("Candidate Status Updated", "Automated recruitment workflow status notification.", "HR & Onboarding"),
+    "approval_request": ("Candidate Screening Approval", "Review the candidate screening summary and record your decision.", "Recruiter Portal"),
+    "p4_incident_alert": ("System Attention Required", "An operational alert requires human review.", "System Alert"),
+    "operator_alert": ("System Alert", "An operational notice requires your attention.", "System Alert"),
+}
+
+_CTA_LABELS = {
+    "join link", "recruiter link", "interview workspace", "confirm or decline",
+    "review on the dashboard", "review on dashboard", "download pdf report",
+    "open in dashboard", "review & verify documents", "open in recruitment dashboard",
+    "document upload portal", "approve", "decline", "request review", "request clarification",
+    "open dashboard", "view resume", "download resume",
+}
+
+_DEADLINE_RE = re.compile(r"^(?:Please choose a slot within|Reminder:|Important:)", re.IGNORECASE)
+
+
+def _format_premium_line(escaped_line: str) -> str:
+    s = escaped_line.strip()
+    if not s:
+        return '<div style="height:10px;line-height:10px;">&nbsp;</div>'
+
+    m_btn = _POLICY_BTN_RE.match(escaped_line)
+    if m_btn:
+        label, url = m_btn.group(1), m_btn.group(2)
+        if label.startswith("Yes"):
+            return (
+                f'<div style="margin:8px 0;">'
+                f'<a href="{url}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
+                f'text-decoration:none;font-weight:700;font-size:14px;padding:11px 22px;border-radius:8px;'
+                f'margin-right:10px;">{label}</a></div>'
+            )
+        return (
+            f'<div style="margin:8px 0;">'
+            f'<a href="{url}" style="display:inline-block;background-color:#ffffff;color:#0a1f44;'
+            f'border:1.5px solid #cbd5e1;text-decoration:none;font-weight:700;font-size:14px;'
+            f'padding:10px 20px;border-radius:8px;">{label}</a></div>'
+        )
+
+    if _DIVIDER_RE.match(s):
+        return '<hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0;">'
+
+    if _SECTION_HEADING_RE.match(s):
+        return (
+            f'<div style="margin:18px 0 6px 0;padding-top:12px;border-top:1px solid #e2e8f0;'
+            f'font-size:13px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;color:#0b2e6b;">'
+            f'{escaped_line}</div>'
+        )
+
+    if _DEADLINE_RE.match(s):
+        return (
+            f'<div style="margin:14px 0;padding:8px 12px;border-left:3px solid #d97706;'
+            f'color:#92400e;font-size:13.5px;line-height:1.55;">{_linkify_urls(escaped_line)}</div>'
+        )
+
+    m_kv = _KV_LINE_RE.match(escaped_line)
+    if m_kv and not m_kv.group(2).lower().startswith(("http", "note", "please")):
+        indent, key, sep, val = m_kv.groups()
+        key_clean = key.strip().lower()
+        val_s = val.strip()
+        if key_clean in _CTA_LABELS and _URL_RE.fullmatch(val_s):
+            is_secondary = key_clean in {"decline", "request review", "request clarification", "open in dashboard"}
+            if is_secondary:
+                return (
+                    f'<div style="margin:6px 0;">'
+                    f'<a href="{val_s}" style="display:inline-block;background-color:#ffffff;color:#0a1f44;'
+                    f'border:1.5px solid #cbd5e1;text-decoration:none;font-weight:600;font-size:13.5px;'
+                    f'padding:8px 16px;border-radius:7px;">{key.strip()}</a></div>'
+                )
+            return (
+                f'<div style="margin:8px 0;">'
+                f'<a href="{val_s}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
+                f'text-decoration:none;font-weight:700;font-size:14px;padding:10px 20px;border-radius:8px;">'
+                f'{key.strip()}</a></div>'
+            )
+        return (
+            f'<div style="margin:3px 0;font-size:14px;line-height:1.6;color:#1e293b;">'
+            f'{indent}<strong style="color:#0a1f44;">{key}{sep}</strong>{_linkify_urls(val)}</div>'
+        )
+
+    return f'<div style="margin:2px 0;font-size:14.5px;line-height:1.68;color:#1e293b;">{_linkify_urls(escaped_line)}</div>'
+
+
+def render_email_html(
+    text: str,
+    *,
+    subject: str = "",
+    template_key: str = "",
+    company_name: str = "VTAB Square",
+) -> str:
+    """Universal, clean white-background email HTML with navy-blue branding, minimal dividers, and prominent buttons."""
+    if not (text or "").strip():
+        return ""
+    headline, subtitle, team_label = _EMAIL_HEADERS.get(
+        template_key,
+        (subject.strip() or f"{company_name} Update", "Automated recruitment notification.", "Recruitment Team"),
+    )
+    escaped_body = html.escape(text.strip("\n"), quote=False)
+    body_html = "\n".join(_format_premium_line(line) for line in escaped_body.split("\n"))
+    co_esc = html.escape(company_name, quote=False)
+    hl_esc = html.escape(headline, quote=False)
+    sub_esc = html.escape(subtitle, quote=False)
+    team_esc = html.escape(team_label, quote=False)
+    return (
+        '<div style="margin:0;padding:0;background-color:#ffffff;'
+        'font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Arial,Helvetica,sans-serif;color:#1e293b;">'
+        '<div style="max-width:640px;margin:0 auto;padding:24px 16px;background-color:#ffffff;">'
+        '<div style="border-bottom:2px solid #0b2e6b;padding-bottom:12px;margin-bottom:20px;overflow:hidden;">'
+        '<span style="display:inline-block;vertical-align:middle;width:12px;height:12px;background-color:#0b2e6b;'
+        'border-top:3px solid #f97316;margin-right:8px;"></span>'
+        f'<span style="font-size:17px;font-weight:800;color:#0a1f44;vertical-align:middle;letter-spacing:-0.2px;">{co_esc}</span>'
+        f'<span style="float:right;font-size:12.5px;font-weight:600;color:#475569;padding-top:2px;">{team_esc}</span>'
+        '</div>'
+        f'<h1 style="margin:0 0 6px 0;font-size:23px;line-height:1.25;font-weight:800;color:#0a1f44;">{hl_esc}</h1>'
+        f'<p style="margin:0 0 18px 0;font-size:14px;line-height:1.5;color:#475569;">{sub_esc}</p>'
+        '<hr style="border:none;border-top:1px solid #e2e8f0;margin:0 0 18px 0;">'
+        f'<div>{body_html}</div>'
+        '<hr style="border:none;border-top:1px solid #e2e8f0;margin:22px 0 12px 0;">'
+        f'<div style="font-size:12px;color:#64748b;line-height:1.5;">{co_esc} &middot; Automated Recruitment Communication</div>'
+        '</div></div>'
+    )
+
+
 def context_footer(*, candidate_name: str = "", job_title: str = "", application_ref: str = "",
                    hr_contact: str = "") -> str:
     """Short reference block appended to application emails so every message carries its context."""
