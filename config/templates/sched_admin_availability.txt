@@ -18,23 +18,8 @@ Attempt     : {attempt} (request {request_ref})
 {preference_block}
 Candidate email: {candidate_email}
 
-The quickest way is the scheduling page, where you can pick up to three date and time options, propose a custom date, or tell us none of the dates work:
-{admin_sched_url}
+Open Scheduling Page: {admin_sched_url}
 
-=== Or reply by email ===
-Reply to this email. Put one line per available interview slot at the TOP of your reply, in this exact form:
+Or reply to this email with one SLOT line per available interview slot (e.g. SLOT: 2026-12-10 11:00-13:00 IST).
 
-  SLOT: 2026-12-10 11:00-11:45 IST
-  SLOT: 2026-12-11 15:00-15:45 Asia/Kolkata
-
-Each SLOT line needs a full date (YYYY-MM-DD), a start (and optionally end) time, and a timezone.
-Only the slots you list are offered to the candidate - nothing is offered without your approval.
-
-Other options (one per reply):
-  DECLINE: <reason>            none of these dates work; we will ask you again for alternatives
-  UNAVAILABLE: <reason>        you cannot interview; we escalate to an alternate interviewer
-  REASSIGN: other@company.com  hand this interview to another authorized interviewer
-  DURATION: 60                 change the interview length (add SLOT lines in the same reply)
-
-Keep this line in the quoted text of your reply (single-use, expires {expires_at} UTC):
 SCHED-TOKEN: {token}

@@ -9,14 +9,10 @@ Hello,
   Role      : {job_title} ({round_name})
   Preferred : {when}
 
-The slot is HELD for this candidate but NOT booked yet. Please review and confirm:
+The slot is HELD for this candidate. Please review and confirm:
 
-  Confirm or decline : {confirm_url}
-  Recruiter dashboard: {dashboard_url}
-
-Clicking "Confirm Interview" permanently reserves the slot, creates the interview room and sends the
-final confirmation emails to the candidate and to you. You can also reply to this email with the single
-word CONFIRM.
+Confirm or decline : {confirm_url}
+Recruiter dashboard: {dashboard_url}
 
 Request reference: {request_ref}
 SCHED-TOKEN: {token}

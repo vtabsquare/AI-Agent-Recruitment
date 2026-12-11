@@ -139,7 +139,7 @@ _CTA_LABELS = {
     "open in dashboard", "review & verify documents", "open in recruitment dashboard",
     "document upload portal", "choose your interview slot", "choose your slot",
     "recruiter dashboard", "meet link", "approve", "decline", "request review",
-    "request clarification", "open dashboard", "view resume", "download resume",
+    "request clarification", "open dashboard", "view resume", "download resume", "open scheduling page",
 }
 
 _DEADLINE_RE = re.compile(r"^(?:Please choose a slot within|Reminder:|Important:|Deadline:)", re.IGNORECASE)
@@ -220,6 +220,9 @@ def _render_body_blocks(escaped_body: str) -> str:
                 last_blank = True
             continue
         last_blank = False
+
+        if s.startswith(("SCHED-TOKEN:", "EVAL-DECISION-TOKEN:")):
+            continue
 
         m_btn = _POLICY_BTN_RE.match(escaped_line)
         if m_btn:
