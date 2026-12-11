@@ -3,9 +3,7 @@ subject: Congratulations! You Are Officially Onboarded
 ---
 Dear {candidate_name},
 
-Congratulations and welcome aboard! You have successfully completed the document verification and onboarding approval process, and you are now officially onboarded with {company_name}.
-
-Our team is excited to have you join us and will coordinate your induction, workspace setup, and joining formalities.
+Congratulations and welcome aboard! You have completed document verification and are now officially onboarded with {company_name}.
 
 Confirmed Onboarding Summary:
 - Application ID    : {application_ref}
@@ -18,7 +16,7 @@ Confirmed Onboarding Summary:
 Important Onboarding Instructions:
 {onboarding_instructions}
 
-If you have any questions ahead of your joining date, please reach out to HR at {hr_contact_email}.
+Questions ahead of your joining date? Contact HR at {hr_contact_email}.
 
 Warm regards,
 {company_name} HR & Onboarding Team

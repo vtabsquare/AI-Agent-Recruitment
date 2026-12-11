@@ -4,23 +4,15 @@ optional: policy_list, context_footer
 ---
 Dear {candidate_name},
 
-Congratulations once again on your selection for the {job_title} position at {company_name}!
-
-Before we open your Document Verification portal, please take a moment to review the attached company policy document(s):
+Congratulations on your selection for {job_title} at {company_name}! Before we send your Document Verification link, please review the attached company policy document(s):
 {policy_list}
-
-Please confirm how you would like to proceed using one of the buttons below:
 
 Yes, I Am Interested: {policy_accept_url}
 Not Interested: {policy_decline_url}
 
-Alternatively, you may reply directly to this email with either:
-  - YES, I AM INTERESTED
-  - NO, I AM NOT INTERESTED
+Or reply to this email with "YES, I AM INTERESTED" (to receive Document Verification) or "NO, I AM NOT INTERESTED" (to close your application).
 
-As soon as you select "Yes, I Am Interested", your Document Verification upload email will be sent automatically. If you select "Not Interested", we will close your application process and notify our HR team.
-
-For any questions, please reach out to {hr_contact_email}.
+Questions? Contact {hr_contact_email}.
 
 Warm regards,
 {company_name} HR & Onboarding Team

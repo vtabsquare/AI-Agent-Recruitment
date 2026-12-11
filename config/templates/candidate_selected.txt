@@ -3,18 +3,16 @@ subject: Congratulations! You Have Been Selected
 ---
 Dear {candidate_name},
 
-Congratulations! We are delighted to inform you that you have been selected for the {job_title} position at {company_name}.
-
-Throughout the interview process, your skills, experience, and problem-solving approach stood out to our hiring team. We are thrilled to welcome you to the next stage of joining {company_name}.
+Congratulations! We are delighted to inform you that you have been selected for the {job_title} position at {company_name}. Your skills and interview performance stood out to our hiring team.
 
 Application ID : {application_ref}
 Selected Role  : {job_title}
 
 What Happens Next:
 - You will receive our Company Policy Review & Acceptance email right away.
-- Once you confirm your acceptance, our system will automatically send your secure Document Verification link so you can upload your onboarding documents.
+- Once accepted, your Document Verification upload link will be sent automatically.
 
-If you have any questions at any point, please feel free to reach out to {hr_contact_email}.
+Questions? Reach out to {hr_contact_email}.
 
 Warm regards,
 {company_name} Recruitment Team

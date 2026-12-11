@@ -4,18 +4,7 @@ optional: policy_list
 ---
 Dear {candidate_name},
 
-Congratulations on being selected for the {job_title} ({designation}) position at {company_name}! Thank you for confirming your interest in joining our team.
-
-To complete your pre-onboarding verification, please upload the mandatory documents listed below before {doc_deadline}.
-
-Step 1 - Company Policy Reference
-
-Our company policy document(s) are attached for your records:
-{policy_list}
-
-(If you have not already accepted via the policy link, you may also reply with YES, I AM INTERESTED or NO, I AM NOT INTERESTED.)
-
-Step 2 - Upload your verification documents by {doc_deadline}
+Congratulations on your selection for {job_title} ({designation}) at {company_name}! Please upload the mandatory documents below by {doc_deadline} to complete your pre-onboarding verification.
 
 Required documents:
   - Aadhaar Card
@@ -24,13 +13,13 @@ Required documents:
 
 Document Upload Portal: {upload_url}
 
-Supported formats: PDF, JPG or PNG, up to 10 MB per file.
+Supported formats: PDF, JPG or PNG (up to 10 MB per file). Attached policy: {policy_list} (you may also reply YES, I AM INTERESTED or NO, I AM NOT INTERESTED if needed).
 
 Candidate      : {candidate_name}
 Applied Role   : {job_title}
 Application ID : {application_ref}
 
-If you have any questions or need assistance, simply reply to this email or contact HR at {hr_contact_email}.
+Questions? Contact HR at {hr_contact_email}.
 
 Warm regards,
 {company_name} HR & Onboarding Team

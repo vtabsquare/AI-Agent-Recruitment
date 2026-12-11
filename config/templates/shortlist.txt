@@ -3,15 +3,11 @@ subject: Congratulations! Your Profile Has Been Shortlisted – {job_title}
 ---
 Dear {candidate_name},
 
-Congratulations! We are pleased to share that your profile has been shortlisted for the {job_title} position at {company_name}.
-
-Our recruitment team carefully reviewed your background and experience, and we are excited to move your application forward to the interview stage.
+Congratulations! Your profile has been shortlisted for the {job_title} position at {company_name}, and your application has advanced to the interview stage.
 
 What Happens Next:
-- Our team will send you available interview date and time options shortly.
-- You will be able to select the slot that works best for you directly from the invitation email.
-
-Thank you for your interest in building your career with {company_name}. We look forward to speaking with you soon.
+- We will send available interview date and time options shortly.
+- Pick your preferred slot directly from the invitation email.
 
 Best regards,
 {company_name} Recruitment Team
