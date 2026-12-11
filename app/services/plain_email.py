@@ -334,9 +334,15 @@ _CANDIDATE_TEMPLATE_KEYS = {
 def _render_candidate_formal_html(
     text: str,
     *,
+    template_key: str = "",
     company_name: str = "VTAB Square",
 ) -> str:
-    """Formal, left-aligned corporate email HTML for candidates: plain white background, no cards/boxes, clear text & CTAs."""
+    """Formal, left-aligned corporate email HTML for candidates with subtle professional symbols and no cards/boxes."""
+    eyebrow, _, _, _ = _EMAIL_HEADERS.get(
+        template_key,
+        ("Recruitment Update", "", "", "Recruitment Team"),
+    )
+    stage_icon, _ = _STAGE_ICONS.get(eyebrow, ("&#9993;", "#0b2e6b"))
     escaped_body = html.escape(text.strip("\n"), quote=False)
     lines = escaped_body.split("\n")
     blocks: list[str] = []
@@ -369,13 +375,13 @@ def _render_candidate_formal_html(
                 btn_buffer.append(
                     f'<a href="{url}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
                     f'text-decoration:none;font-weight:600;font-size:13.5px;padding:8px 18px;'
-                    f'border-radius:4px;margin:2px 8px 2px 0;">{label}</a>'
+                    f'border-radius:4px;margin:2px 8px 2px 0;">&#10003;&nbsp; {label}</a>'
                 )
             else:
                 btn_buffer.append(
                     f'<a href="{url}" style="display:inline-block;background-color:#ffffff;color:#334155;'
                     f'border:1px solid #cbd5e1;text-decoration:none;font-weight:600;font-size:13.5px;'
-                    f'padding:7px 16px;border-radius:4px;margin:2px 6px 2px 0;">{label}</a>'
+                    f'padding:7px 16px;border-radius:4px;margin:2px 6px 2px 0;">&#10005;&nbsp; {label}</a>'
                 )
             continue
 
@@ -388,7 +394,7 @@ def _render_candidate_formal_html(
         if _SECTION_HEADING_RE.match(s):
             blocks.append(
                 f'<div style="margin:14px 0 4px 0;font-size:14px;font-weight:700;color:#0f172a;">'
-                f'{escaped_line}</div>'
+                f'<span style="color:#0b2e6b;margin-right:6px;">&#9656;</span>{escaped_line}</div>'
             )
             continue
 
@@ -404,20 +410,21 @@ def _render_candidate_formal_html(
                     f'<div style="margin:10px 0;">'
                     f'<a href="{val_s}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
                     f'text-decoration:none;font-weight:600;font-size:13.5px;padding:8px 18px;'
-                    f'border-radius:4px;">{key.strip()}</a></div>'
+                    f'border-radius:4px;">{key.strip()} &rarr;</a></div>'
                 )
                 continue
             blocks.append(
                 f'<div style="margin:2px 0;font-size:14px;line-height:1.55;color:#1e293b;">'
-                f'{indent}<strong style="color:#0f172a;">{key}{sep}</strong>{_linkify_urls(val)}</div>'
+                f'{indent}<span style="color:#0b2e6b;margin-right:5px;">&#9642;</span>'
+                f'<strong style="color:#0f172a;">{key}{sep}</strong>{_linkify_urls(val)}</div>'
             )
             continue
 
         if s.startswith("- "):
             bullet_txt = s[2:].strip()
             blocks.append(
-                f'<div style="margin:2px 0 2px 12px;font-size:14px;line-height:1.55;color:#1e293b;">'
-                f'&bull; {_linkify_urls(bullet_txt)}</div>'
+                f'<div style="margin:2px 0 2px 10px;font-size:14px;line-height:1.55;color:#1e293b;">'
+                f'<span style="color:#0b2e6b;margin-right:6px;">&#8226;</span>{_linkify_urls(bullet_txt)}</div>'
             )
             continue
 
@@ -427,15 +434,19 @@ def _render_candidate_formal_html(
 
     flush_btns()
     co_esc = html.escape(company_name, quote=False)
+    eb_esc = html.escape(eyebrow, quote=False)
     body_html = "\n".join(blocks)
     return (
         '<div style="margin:0;padding:0;background-color:#ffffff;'
         'font-family:\'Segoe UI\',Roboto,Arial,Helvetica,sans-serif;color:#1e293b;">'
         '<div style="max-width:640px;margin:0;padding:8px 4px;background-color:#ffffff;text-align:left;">'
+        f'<div style="margin:0 0 12px 0;padding-bottom:6px;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;color:#0b2e6b;">'
+        f'&#9672;&nbsp; {co_esc} <span style="color:#94a3b8;font-weight:400;">&middot;</span> '
+        f'<span style="color:#475569;font-weight:600;">{stage_icon}&nbsp; {eb_esc}</span></div>'
         f'<div>{body_html}</div>'
         '<hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0 10px 0;">'
         f'<div style="font-size:12.5px;color:#64748b;line-height:1.5;">'
-        f'<strong style="color:#0b2e6b;">{co_esc}</strong> &middot; Recruitment &amp; Talent Acquisition</div>'
+        f'<strong style="color:#0b2e6b;">&#9672;&nbsp; {co_esc}</strong> &middot; Recruitment &amp; Talent Acquisition</div>'
         '</div></div>'
     )
 
@@ -451,7 +462,7 @@ def render_email_html(
     if not (text or "").strip():
         return ""
     if template_key in _CANDIDATE_TEMPLATE_KEYS:
-        return _render_candidate_formal_html(text, company_name=company_name)
+        return _render_candidate_formal_html(text, template_key=template_key, company_name=company_name)
     eyebrow, headline, subtitle, team_label = _EMAIL_HEADERS.get(
         template_key,
         ("Recruitment Update", subject.strip() or f"{company_name} Update", "Automated recruitment communication.", "Recruitment Team"),

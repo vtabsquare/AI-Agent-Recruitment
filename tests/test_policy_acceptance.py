@@ -127,7 +127,7 @@ def test_premium_email_ui_adapts_per_purpose():
     assert "text-align:left;" in cand_html
     assert "VTAB Square" in cand_html
     assert "#0b2e6b" in cand_html
-    assert ">Join link</a>" in cand_html
+    assert ">Join link &rarr;</a>" in cand_html
     assert "linear-gradient" not in cand_html
     assert "<table" not in cand_html
 
