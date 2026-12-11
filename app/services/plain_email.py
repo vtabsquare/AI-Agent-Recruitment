@@ -28,7 +28,7 @@ _SECTION_HEADING_RE = re.compile(
 )
 
 _KV_LINE_RE = re.compile(
-    r"^(\s*(?:-\s+)?)([A-Za-z][A-Za-z0-9 /&().-]{1,32}?)(\s*:\s+)(.+)$"
+    r"^(\s*(?:-\s+)?)([A-Za-z][A-Za-z0-9 /&().;-]{1,36}?)(\s*:\s+)(.+)$"
 )
 
 
@@ -145,72 +145,170 @@ _CTA_LABELS = {
 _DEADLINE_RE = re.compile(r"^(?:Please choose a slot within|Reminder:|Important:|Deadline:)", re.IGNORECASE)
 
 
-def _format_premium_line(escaped_line: str) -> str:
-    s = escaped_line.strip()
-    if not s:
-        return '<div style="height:10px;line-height:10px;">&nbsp;</div>'
+_STAGE_ICONS: dict[str, tuple[str, str]] = {
+    "Application Received": ("&#9993;", "#1d4ed8"),
+    "Shortlisted": ("&#9733;", "#f97316"),
+    "Interview Invitation": ("&#128197;", "#0b2e6b"),
+    "Interview Confirmed": ("&#10003;", "#059669"),
+    "Live Interview": ("&#127909;", "#1d4ed8"),
+    "Selected": ("&#127942;", "#059669"),
+    "Policy Review": ("&#128220;", "#0b2e6b"),
+    "Document Verification": ("&#128196;", "#1d4ed8"),
+    "Welcome Aboard": ("&#127881;", "#059669"),
+    "Onboarding": ("&#128640;", "#0b2e6b"),
+    "Evaluation Report": ("&#128202;", "#0b2e6b"),
+    "System Alert": ("&#9888;", "#dc2626"),
+}
 
-    m_btn = _POLICY_BTN_RE.match(escaped_line)
-    if m_btn:
-        label, url = m_btn.group(1), m_btn.group(2)
-        if label.startswith("Yes"):
-            return (
-                f'<div style="margin:10px 0 6px 0;">'
-                f'<a href="{url}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
-                f'text-decoration:none;font-weight:700;font-size:14px;padding:12px 24px;border-radius:8px;'
-                f'margin-right:10px;">{label}</a></div>'
+
+def _render_kv_strip(kv_items: list[tuple[str, str]]) -> str:
+    if not kv_items:
+        return ""
+    if len(kv_items) >= 2:
+        cells = []
+        total = len(kv_items)
+        for idx, (k, v) in enumerate(kv_items):
+            border = "border-right:1px solid #e2e8f0;" if idx < total - 1 and total <= 3 else ""
+            width = "31%" if total == 3 else ("47%" if total == 2 else "47%")
+            cells.append(
+                f'<div style="display:inline-block;vertical-align:top;width:{width};min-width:160px;'
+                f'padding:8px 12px 8px 0;margin-right:8px;margin-bottom:6px;{border}">'
+                f'<div style="font-size:10.5px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;'
+                f'color:#64748b;margin-bottom:3px;">{k}:</div>'
+                f'<div style="font-size:14px;font-weight:700;color:#0a1f44;line-height:1.45;">{_linkify_urls(v)}</div>'
+                f'</div>'
             )
         return (
-            f'<div style="margin:6px 0 10px 0;">'
-            f'<a href="{url}" style="display:inline-block;background-color:#ffffff;color:#0a1f44;'
-            f'border:1.5px solid #cbd5e1;text-decoration:none;font-weight:700;font-size:14px;'
-            f'padding:11px 22px;border-radius:8px;">{label}</a></div>'
+            '<div style="margin:14px 0;padding:12px 16px;background-color:#f8fafc;'
+            'border:1px solid #e2e8f0;border-radius:12px;">'
+            + "".join(cells)
+            + "</div>"
         )
+    k, v = kv_items[0]
+    return (
+        f'<div style="margin:4px 0;font-size:14px;line-height:1.62;color:#1e293b;">'
+        f'<strong style="color:#0a1f44;">{k}: </strong>{_linkify_urls(v)}</div>'
+    )
 
-    if _DIVIDER_RE.match(s):
-        return '<hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0;">'
 
-    if _SECTION_HEADING_RE.match(s):
-        return (
-            f'<div style="margin:18px 0 8px 0;padding-top:12px;border-top:1px solid #e2e8f0;'
-            f'font-size:12.5px;font-weight:700;letter-spacing:0.7px;text-transform:uppercase;color:#0b2e6b;">'
-            f'{escaped_line}</div>'
-        )
+def _render_body_blocks(escaped_body: str) -> str:
+    lines = escaped_body.split("\n")
+    blocks: list[str] = []
+    kv_buffer: list[tuple[str, str]] = []
+    btn_buffer: list[str] = []
 
-    if _DEADLINE_RE.match(s):
-        return (
-            f'<div style="margin:14px 0;padding:8px 14px;border-left:3px solid #f97316;'
-            f'color:#9a3412;font-size:13.5px;line-height:1.55;">{_linkify_urls(escaped_line)}</div>'
-        )
+    def flush_kv() -> None:
+        nonlocal kv_buffer
+        if kv_buffer:
+            blocks.append(_render_kv_strip(kv_buffer))
+            kv_buffer = []
 
-    m_kv = _KV_LINE_RE.match(escaped_line)
-    if m_kv and not m_kv.group(2).lower().startswith(("http", "note", "please")):
-        indent, key, sep, val = m_kv.groups()
-        key_clean = key.strip().lower()
-        val_s = val.strip()
-        if not val_s:
-            return ""
-        if key_clean in _CTA_LABELS and _URL_RE.fullmatch(val_s):
-            is_secondary = key_clean in {"decline", "request review", "request clarification", "open in dashboard", "recruiter dashboard"}
-            if is_secondary:
-                return (
-                    f'<div style="margin:6px 0;">'
-                    f'<a href="{val_s}" style="display:inline-block;background-color:#ffffff;color:#0a1f44;'
-                    f'border:1.5px solid #cbd5e1;text-decoration:none;font-weight:600;font-size:13.5px;'
-                    f'padding:9px 18px;border-radius:7px;">{key.strip()}</a></div>'
+    def flush_btns() -> None:
+        nonlocal btn_buffer
+        if btn_buffer:
+            blocks.append('<div style="margin:16px 0 12px 0;">' + "".join(btn_buffer) + "</div>")
+            btn_buffer = []
+
+    for escaped_line in lines:
+        s = escaped_line.strip()
+        if not s:
+            flush_kv()
+            flush_btns()
+            blocks.append('<div style="height:10px;line-height:10px;">&nbsp;</div>')
+            continue
+
+        m_btn = _POLICY_BTN_RE.match(escaped_line)
+        if m_btn:
+            flush_kv()
+            label, url = m_btn.group(1), m_btn.group(2)
+            if label.startswith("Yes"):
+                btn_buffer.append(
+                    f'<a href="{url}" style="display:inline-block;background-color:#0b2e6b;'
+                    f'background:linear-gradient(135deg,#0b2e6b 0%,#1d4ed8 100%);color:#ffffff;'
+                    f'text-decoration:none;font-weight:700;font-size:14px;padding:12px 26px;'
+                    f'border-radius:999px;margin:4px 10px 4px 0;">&#10003;&nbsp; {label}</a>'
                 )
-            return (
-                f'<div style="margin:10px 0;">'
-                f'<a href="{val_s}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
-                f'text-decoration:none;font-weight:700;font-size:14px;padding:11px 22px;border-radius:8px;">'
-                f'{key.strip()}</a></div>'
+            else:
+                btn_buffer.append(
+                    f'<a href="{url}" style="display:inline-block;background-color:#ffffff;color:#0a1f44;'
+                    f'border:1.5px solid #cbd5e1;text-decoration:none;font-weight:700;font-size:14px;'
+                    f'padding:11px 22px;border-radius:999px;margin:4px 8px 4px 0;">{label}</a>'
+                )
+            continue
+
+        if _DIVIDER_RE.match(s):
+            flush_kv()
+            flush_btns()
+            blocks.append('<hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0;">')
+            continue
+
+        if _SECTION_HEADING_RE.match(s):
+            flush_kv()
+            flush_btns()
+            blocks.append(
+                f'<div style="margin:20px 0 8px 0;padding-top:12px;border-top:1px solid #e2e8f0;'
+                f'font-size:12px;font-weight:800;letter-spacing:0.9px;text-transform:uppercase;color:#0b2e6b;">'
+                f'<span style="color:#f97316;margin-right:6px;">&#9632;</span>{escaped_line}</div>'
             )
-        return (
-            f'<div style="margin:3px 0;font-size:14px;line-height:1.62;color:#1e293b;">'
-            f'{indent}<strong style="color:#0a1f44;">{key}{sep}</strong>{_linkify_urls(val)}</div>'
+            continue
+
+        if _DEADLINE_RE.match(s):
+            flush_kv()
+            flush_btns()
+            blocks.append(
+                f'<div style="margin:14px 0;padding:11px 16px;background-color:#fffbeb;'
+                f'border-left:4px solid #f97316;border-radius:0 10px 10px 0;'
+                f'color:#9a3412;font-size:13.5px;line-height:1.6;">{_linkify_urls(escaped_line)}</div>'
+            )
+            continue
+
+        m_kv = _KV_LINE_RE.match(escaped_line)
+        if m_kv and not m_kv.group(2).lower().startswith(("http", "note", "please")):
+            indent, key, sep, val = m_kv.groups()
+            key_clean = key.strip().lower()
+            val_s = val.strip()
+            if not val_s:
+                continue
+            if key_clean in _CTA_LABELS and _URL_RE.fullmatch(val_s):
+                flush_kv()
+                is_secondary = key_clean in {
+                    "decline", "request review", "request clarification", "open in dashboard", "recruiter dashboard"
+                }
+                if is_secondary:
+                    btn_buffer.append(
+                        f'<a href="{val_s}" style="display:inline-block;background-color:#ffffff;color:#0a1f44;'
+                        f'border:1.5px solid #cbd5e1;text-decoration:none;font-weight:600;font-size:13.5px;'
+                        f'padding:10px 20px;border-radius:999px;margin:4px 8px 4px 0;">{key.strip()}</a>'
+                    )
+                else:
+                    btn_buffer.append(
+                        f'<a href="{val_s}" style="display:inline-block;background-color:#0b2e6b;'
+                        f'background:linear-gradient(135deg,#0b2e6b 0%,#1d4ed8 100%);color:#ffffff;'
+                        f'text-decoration:none;font-weight:700;font-size:14px;padding:12px 26px;'
+                        f'border-radius:999px;margin:4px 10px 4px 0;">{key.strip()} &rarr;</a>'
+                    )
+                continue
+            flush_btns()
+            kv_buffer.append((key.strip(), val_s))
+            continue
+
+        flush_kv()
+        flush_btns()
+        if s.startswith("- "):
+            bullet_txt = s[2:].strip()
+            blocks.append(
+                f'<div style="margin:4px 0 4px 6px;font-size:14.5px;line-height:1.68;color:#1e293b;">'
+                f'<span style="color:#f97316;font-weight:800;margin-right:8px;">&#8226;</span>{_linkify_urls(bullet_txt)}</div>'
+            )
+            continue
+
+        blocks.append(
+            f'<div style="margin:2px 0;font-size:14.5px;line-height:1.72;color:#1e293b;">{_linkify_urls(escaped_line)}</div>'
         )
 
-    return f'<div style="margin:2px 0;font-size:14.5px;line-height:1.7;color:#1e293b;">{_linkify_urls(escaped_line)}</div>'
+    flush_kv()
+    flush_btns()
+    return "\n".join(blocks)
 
 
 def render_email_html(
@@ -220,16 +318,16 @@ def render_email_html(
     template_key: str = "",
     company_name: str = "VTAB Square",
 ) -> str:
-    """Universal, clean white-background email HTML with navy-blue & orange branding, editorial typography, and prominent buttons."""
+    """Universal, innovative white-background email HTML with hero header, structured metadata strip, and pill CTAs."""
     if not (text or "").strip():
         return ""
     eyebrow, headline, subtitle, team_label = _EMAIL_HEADERS.get(
         template_key,
         ("Recruitment Update", subject.strip() or f"{company_name} Update", "Automated recruitment communication.", "Recruitment Team"),
     )
+    icon_html, accent_color = _STAGE_ICONS.get(eyebrow, ("&#9670;", "#0b2e6b"))
     escaped_body = html.escape(text.strip("\n"), quote=False)
-    lines = [_format_premium_line(line) for line in escaped_body.split("\n")]
-    body_html = "\n".join(ln for ln in lines if ln != "")
+    body_html = _render_body_blocks(escaped_body)
     co_esc = html.escape(company_name, quote=False)
     eb_esc = html.escape(eyebrow, quote=False)
     hl_esc = html.escape(headline, quote=False)
@@ -238,20 +336,29 @@ def render_email_html(
     return (
         '<div style="margin:0;padding:0;background-color:#ffffff;'
         'font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Arial,Helvetica,sans-serif;color:#1e293b;">'
-        '<div style="max-width:640px;margin:0 auto;padding:28px 18px;background-color:#ffffff;">'
-        '<div style="border-bottom:2px solid #0b2e6b;padding-bottom:14px;margin-bottom:22px;overflow:hidden;">'
-        '<span style="display:inline-block;vertical-align:middle;width:13px;height:13px;background-color:#0b2e6b;'
-        'border-top:3px solid #f97316;margin-right:9px;"></span>'
-        f'<span style="font-size:17px;font-weight:800;color:#0a1f44;vertical-align:middle;letter-spacing:-0.2px;">{co_esc}</span>'
-        f'<span style="float:right;font-size:12.5px;font-weight:600;color:#475569;padding-top:2px;">{team_esc}</span>'
+        '<div style="max-width:650px;margin:0 auto;padding:24px 18px;background-color:#ffffff;">'
+        '<div style="padding-bottom:14px;overflow:hidden;">'
+        '<span style="display:inline-block;vertical-align:middle;width:15px;height:15px;background-color:#0b2e6b;'
+        'border-top:3px solid #f97316;border-radius:3px;margin-right:9px;"></span>'
+        f'<span style="font-size:18px;font-weight:800;color:#0a1f44;vertical-align:middle;letter-spacing:-0.3px;">{co_esc}</span>'
+        f'<span style="float:right;font-size:12px;font-weight:700;color:#475569;padding-top:3px;">{team_esc}</span>'
         '</div>'
-        f'<div style="font-size:11px;font-weight:700;letter-spacing:1.1px;text-transform:uppercase;color:#f97316;margin:0 0 6px 0;">{eb_esc}</div>'
-        f'<h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.24;font-weight:800;color:#0a1f44;">{hl_esc}</h1>'
-        f'<p style="margin:0 0 18px 0;font-size:14.5px;line-height:1.55;color:#475569;">{sub_esc}</p>'
-        '<hr style="border:none;border-top:1px solid #e2e8f0;margin:0 0 20px 0;">'
+        '<div style="height:3px;background-color:#0b2e6b;background:linear-gradient(90deg,#0b2e6b 0%,#1d4ed8 65%,#f97316 100%);border-radius:2px;margin-bottom:20px;"></div>'
+        '<div style="padding:22px 22px 20px 22px;background-color:#f8fafc;'
+        'background:linear-gradient(135deg,#f8fafc 0%,#eff6ff 100%);border:1px solid #dbeafe;'
+        'border-radius:14px;margin-bottom:22px;">'
+        f'<div style="display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:1px;text-transform:uppercase;'
+        f'color:#ffffff;background-color:{accent_color};padding:4px 11px;border-radius:999px;margin-bottom:10px;">'
+        f'{icon_html}&nbsp; {eb_esc}</div>'
+        f'<h1 style="margin:0 0 8px 0;font-size:25px;line-height:1.22;font-weight:800;color:#0a1f44;letter-spacing:-0.3px;">{hl_esc}</h1>'
+        f'<p style="margin:0;font-size:14.5px;line-height:1.55;color:#334155;">{sub_esc}</p>'
+        '</div>'
         f'<div>{body_html}</div>'
-        '<hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0 14px 0;">'
-        f'<div style="font-size:12px;color:#64748b;line-height:1.5;">{co_esc} &middot; Talent Acquisition &amp; Onboarding</div>'
+        '<hr style="border:none;border-top:1px solid #e2e8f0;margin:26px 0 14px 0;">'
+        '<div style="overflow:hidden;font-size:12px;color:#64748b;line-height:1.5;">'
+        f'<span style="font-weight:700;color:#0a1f44;">{co_esc}</span> &middot; Talent Acquisition &amp; Onboarding'
+        '<span style="float:right;color:#94a3b8;">Automated Recruitment System</span>'
+        '</div>'
         '</div></div>'
     )
 
