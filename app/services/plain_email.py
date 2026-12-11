@@ -81,8 +81,9 @@ def plain_text_to_html(text: str) -> str:
         return ""
     body = _linkify(html.escape(text.strip("\n"), quote=False))
     return (
-        '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14.5px;line-height:1.7;'
-        f'color:#1e293b;max-width:680px;white-space:pre-wrap;">{body}</div>'
+        '<div style="font-family:\'Plus Jakarta Sans\',\'Inter\',\'Segoe UI\',Roboto,Arial,Helvetica,sans-serif;'
+        'font-size:14.5px;line-height:1.7;color:#1e293b;width:100%;margin:0;padding:0;text-align:left;'
+        f'white-space:pre-wrap;">{body}</div>'
     )
 
 
@@ -165,28 +166,23 @@ def _render_kv_strip(kv_items: list[tuple[str, str]]) -> str:
     if not kv_items:
         return ""
     if len(kv_items) >= 2:
-        cells = []
-        total = len(kv_items)
-        for idx, (k, v) in enumerate(kv_items):
-            border = "border-right:1px solid #e2e8f0;" if idx < total - 1 and total <= 3 else ""
-            width = "31%" if total == 3 else "47%"
-            cells.append(
-                f'<div style="display:inline-block;vertical-align:top;width:{width};min-width:150px;'
-                f'padding:4px 10px 4px 0;margin-right:6px;margin-bottom:2px;{border}">'
-                f'<div style="font-size:9.5px;font-weight:700;letter-spacing:0.7px;text-transform:uppercase;'
-                f'color:#64748b;margin-bottom:1px;">{k}:</div>'
-                f'<div style="font-size:13px;font-weight:700;color:#0a1f44;line-height:1.38;">{_linkify_urls(v)}</div>'
+        rows = []
+        for k, v in kv_items:
+            rows.append(
+                f'<div style="margin:3px 0;font-size:13.8px;line-height:1.55;color:#1e293b;text-align:left;">'
+                f'<strong style="color:#0a1f44;display:inline-block;min-width:155px;">{k}:</strong> '
+                f'<span>{_linkify_urls(v)}</span>'
                 f'</div>'
             )
         return (
-            '<div style="margin:10px 0;padding:8px 12px;background-color:#f8fafc;'
-            'border:1px solid #e2e8f0;border-radius:10px;">'
-            + "".join(cells)
+            '<div style="margin:10px 0;padding:8px 0 8px 12px;border-left:3px solid #cbd5e1;'
+            'text-align:left;">'
+            + "".join(rows)
             + "</div>"
         )
     k, v = kv_items[0]
     return (
-        f'<div style="margin:2px 0;font-size:13.5px;line-height:1.5;color:#1e293b;">'
+        f'<div style="margin:2px 0;font-size:13.8px;line-height:1.55;color:#1e293b;text-align:left;">'
         f'<strong style="color:#0a1f44;">{k}: </strong>{_linkify_urls(v)}</div>'
     )
 
@@ -318,148 +314,6 @@ def _render_body_blocks(escaped_body: str) -> str:
     return "\n".join(blocks)
 
 
-_CANDIDATE_TEMPLATE_KEYS = {
-    "acknowledgement", "shortlist", "not_proceeding", "candidate_rejected", "application_status",
-    "clarification_request", "invalid_resume", "missing_resume", "job_clarification", "job_role_info",
-    "no_application_found", "withdrawal_ack", "withdrawal_which", "sched_candidate_offer",
-    "sched_candidate_confirmation", "sched_candidate_confirmation_live", "sched_candidate_message",
-    "sched_candidate_reminder", "sched_interview_reminder", "sched_interview_reminder_live",
-    "phase3_interview_invitation", "candidate_selected", "candidate_policy_offer",
-    "candidate_doc_verification", "candidate_doc_correction", "candidate_officially_onboarded",
-    "candidate_onboarding_initiated", "candidate_onboarding_status",
-    "p4_onboarding_invitation", "p4_onboarding_reminder", "p4_onboarding_reply",
-}
-
-
-def _render_candidate_formal_html(
-    text: str,
-    *,
-    template_key: str = "",
-    company_name: str = "VTAB Square",
-) -> str:
-    """Formal, left-aligned corporate email HTML for candidates with subtle professional symbols and no cards/boxes."""
-    eyebrow, _, _, _ = _EMAIL_HEADERS.get(
-        template_key,
-        ("Recruitment Update", "", "", "Recruitment Team"),
-    )
-    stage_icon, _ = _STAGE_ICONS.get(eyebrow, ("&#9993;", "#0b2e6b"))
-    escaped_body = html.escape(text.strip("\n"), quote=False)
-    lines = escaped_body.split("\n")
-    blocks: list[str] = []
-    btn_buffer: list[str] = []
-    last_blank = False
-
-    def flush_btns() -> None:
-        nonlocal btn_buffer
-        if btn_buffer:
-            blocks.append('<div style="margin:10px 0;">' + "".join(btn_buffer) + "</div>")
-            btn_buffer = []
-
-    for escaped_line in lines:
-        s = escaped_line.strip()
-        if not s:
-            flush_btns()
-            if not last_blank:
-                blocks.append('<div style="height:8px;line-height:8px;">&nbsp;</div>')
-                last_blank = True
-            continue
-        last_blank = False
-
-        if s.startswith(("SCHED-TOKEN:", "EVAL-DECISION-TOKEN:")):
-            continue
-
-        m_btn = _POLICY_BTN_RE.match(escaped_line)
-        if m_btn:
-            label, url = m_btn.group(1), m_btn.group(2)
-            if label.startswith("Yes"):
-                btn_buffer.append(
-                    f'<a href="{url}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
-                    f'text-decoration:none;font-weight:600;font-size:13.5px;padding:8px 18px;'
-                    f'border-radius:4px;margin:2px 8px 2px 0;">&#10003;&nbsp; {label}</a>'
-                )
-            else:
-                btn_buffer.append(
-                    f'<a href="{url}" style="display:inline-block;background-color:#ffffff;color:#334155;'
-                    f'border:1px solid #cbd5e1;text-decoration:none;font-weight:600;font-size:13.5px;'
-                    f'padding:7px 16px;border-radius:4px;margin:2px 6px 2px 0;">&#10005;&nbsp; {label}</a>'
-                )
-            continue
-
-        flush_btns()
-
-        if _DIVIDER_RE.match(s):
-            blocks.append('<hr style="border:none;border-top:1px solid #e2e8f0;margin:14px 0;">')
-            continue
-
-        if _SECTION_HEADING_RE.match(s):
-            blocks.append(
-                f'<div style="margin:14px 0 4px 0;font-size:14px;font-weight:700;color:#0f172a;">'
-                f'<span style="color:#0b2e6b;margin-right:6px;">&#9656;</span>{escaped_line}</div>'
-            )
-            continue
-
-        m_kv = _KV_LINE_RE.match(escaped_line)
-        if m_kv and not m_kv.group(2).lower().startswith(("http", "note", "please")):
-            indent, key, sep, val = m_kv.groups()
-            key_clean = key.strip().lower()
-            val_s = val.strip()
-            if not val_s:
-                continue
-            if key_clean in _CTA_LABELS and _URL_RE.fullmatch(val_s):
-                blocks.append(
-                    f'<div style="margin:10px 0;">'
-                    f'<a href="{val_s}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
-                    f'text-decoration:none;font-weight:600;font-size:13.5px;padding:8px 18px;'
-                    f'border-radius:4px;">{key.strip()} &rarr;</a></div>'
-                )
-                continue
-            blocks.append(
-                f'<div style="margin:2px 0;font-size:14px;line-height:1.55;color:#1e293b;">'
-                f'{indent}<span style="color:#0b2e6b;margin-right:5px;">&#9642;</span>'
-                f'<strong style="color:#0f172a;">{key}{sep}</strong>{_linkify_urls(val)}</div>'
-            )
-            continue
-
-        if s.startswith("- "):
-            bullet_txt = s[2:].strip()
-            blocks.append(
-                f'<div style="margin:2px 0 2px 10px;font-size:14px;line-height:1.55;color:#1e293b;">'
-                f'<span style="color:#0b2e6b;margin-right:6px;">&#8226;</span>{_linkify_urls(bullet_txt)}</div>'
-            )
-            continue
-
-        blocks.append(
-            f'<div style="margin:2px 0;font-size:14px;line-height:1.6;color:#1e293b;">{_linkify_urls(escaped_line)}</div>'
-        )
-
-    flush_btns()
-    co_esc = html.escape(company_name, quote=False)
-    eb_esc = html.escape(eyebrow, quote=False)
-    body_html = "\n".join(blocks)
-    return (
-        '<div style="margin:0;padding:0;background-color:#ffffff;'
-        'font-family:\'Plus Jakarta Sans\',\'Inter\',\'Segoe UI\',Roboto,Arial,Helvetica,sans-serif;color:#1e293b;">'
-        '<div style="max-width:640px;margin:0;padding:10px 4px;background-color:#ffffff;text-align:left;">'
-        '<div style="margin:0 0 12px 0;padding-bottom:10px;border-bottom:1px solid #e2e8f0;overflow:hidden;">'
-        '<div style="display:inline-block;vertical-align:middle;background-color:#eef2ff;'
-        'border:1px solid #e0e7ff;border-right:3px solid #4f46e5;border-radius:10px;padding:4px 14px 4px 5px;">'
-        '<span style="display:inline-block;vertical-align:middle;width:24px;height:24px;line-height:24px;'
-        'text-align:center;background-color:#3b4cca;background:linear-gradient(135deg,#4f46e5 0%,#312e81 100%);'
-        'border-radius:7px;margin-right:8px;color:#fbbf24;font-size:12px;font-weight:900;">&#9672;</span>'
-        f'<span style="font-size:13.5px;font-weight:800;color:#1e293b;vertical-align:middle;letter-spacing:0.6px;'
-        f'text-transform:uppercase;">{co_esc}</span>'
-        '</div>'
-        f'<span style="display:inline-block;vertical-align:middle;margin-left:10px;font-size:12.5px;font-weight:600;color:#475569;">'
-        f'{stage_icon}&nbsp; {eb_esc}</span>'
-        '</div>'
-        f'<div>{body_html}</div>'
-        '<hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0 10px 0;">'
-        f'<div style="font-size:12.5px;color:#64748b;line-height:1.5;">'
-        f'<strong style="color:#0b2e6b;">&#9672;&nbsp; {co_esc}</strong> &middot; Recruitment &amp; Talent Acquisition</div>'
-        '</div></div>'
-    )
-
-
 def render_email_html(
     text: str,
     *,
@@ -467,11 +321,9 @@ def render_email_html(
     template_key: str = "",
     company_name: str = "VTAB Square",
 ) -> str:
-    """Render formal corporate HTML for candidate emails and structured portal HTML for recruiter/admin emails."""
+    """Universal, compact white-background email HTML with navy/orange branding, structured grid, and pill CTAs."""
     if not (text or "").strip():
         return ""
-    if template_key in _CANDIDATE_TEMPLATE_KEYS:
-        return _render_candidate_formal_html(text, template_key=template_key, company_name=company_name)
     eyebrow, headline, subtitle, team_label = _EMAIL_HEADERS.get(
         template_key,
         ("Recruitment Update", subject.strip() or f"{company_name} Update", "Automated recruitment communication.", "Recruitment Team"),
@@ -485,10 +337,10 @@ def render_email_html(
     sub_esc = html.escape(subtitle, quote=False)
     team_esc = html.escape(team_label, quote=False)
     return (
-        '<div style="margin:0;padding:0;background-color:#ffffff;'
+        '<div style="width:100%;margin:0;padding:0;background-color:#ffffff;text-align:left;'
         'font-family:\'Plus Jakarta Sans\',\'Inter\',\'Segoe UI\',Roboto,Arial,Helvetica,sans-serif;color:#1e293b;">'
-        '<div style="max-width:620px;margin:0 auto;padding:14px 16px;background-color:#ffffff;">'
-        '<div style="padding-bottom:10px;overflow:hidden;">'
+        '<div style="width:100%;margin:0;padding:6px 0;background-color:#ffffff;text-align:left;">'
+        '<div style="padding-bottom:10px;text-align:left;">'
         '<div style="display:inline-block;vertical-align:middle;background-color:#eef2ff;'
         'border:1px solid #e0e7ff;border-right:3px solid #4f46e5;border-radius:10px;padding:4px 14px 4px 5px;">'
         '<span style="display:inline-block;vertical-align:middle;width:26px;height:26px;line-height:26px;'
@@ -497,22 +349,19 @@ def render_email_html(
         f'<span style="font-size:14.5px;font-weight:800;color:#1e293b;vertical-align:middle;letter-spacing:0.6px;'
         f'text-transform:uppercase;">{co_esc}</span>'
         '</div>'
-        f'<span style="float:right;font-size:10px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;'
-        f'color:#ffffff;background-color:{accent_color};padding:4px 10px;border-radius:999px;margin-top:6px;">'
-        f'{icon_html}&nbsp; {eb_esc}</span>'
+        f'<span style="display:inline-block;vertical-align:middle;margin-left:10px;font-size:10px;font-weight:800;'
+        f'letter-spacing:0.8px;text-transform:uppercase;color:#ffffff;background-color:{accent_color};'
+        f'padding:4px 10px;border-radius:999px;">{icon_html}&nbsp; {eb_esc}</span>'
         '</div>'
-        '<div style="height:2px;background-color:#0b2e6b;background:linear-gradient(90deg,#0b2e6b 0%,#1d4ed8 65%,#f97316 100%);border-radius:2px;margin-bottom:14px;"></div>'
-        '<div style="padding:12px 16px;background-color:#f8fafc;'
-        'background:linear-gradient(135deg,#f8fafc 0%,#eff6ff 100%);border-left:4px solid #0b2e6b;'
-        'border-radius:0 10px 10px 0;margin-bottom:14px;">'
-        f'<h1 style="margin:0 0 3px 0;font-size:19px;line-height:1.25;font-weight:800;color:#0a1f44;letter-spacing:-0.2px;">{hl_esc}</h1>'
-        f'<p style="margin:0;font-size:13px;line-height:1.45;color:#475569;">{sub_esc}</p>'
+        '<div style="width:100%;height:2px;background-color:#0b2e6b;background:linear-gradient(90deg,#0b2e6b 0%,#1d4ed8 65%,#f97316 100%);border-radius:2px;margin-bottom:14px;"></div>'
+        '<div style="padding:4px 0 4px 12px;border-left:4px solid #0b2e6b;margin:0 0 14px 0;text-align:left;">'
+        f'<h1 style="margin:0 0 3px 0;font-size:20px;line-height:1.25;font-weight:800;color:#0a1f44;letter-spacing:-0.2px;">{hl_esc}</h1>'
+        f'<p style="margin:0;font-size:13.5px;line-height:1.45;color:#475569;">{sub_esc}</p>'
         '</div>'
-        f'<div>{body_html}</div>'
+        f'<div style="width:100%;text-align:left;">{body_html}</div>'
         '<hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0 10px 0;">'
-        '<div style="overflow:hidden;font-size:11.5px;color:#64748b;line-height:1.4;">'
-        f'<span style="font-weight:700;color:#0a1f44;">{co_esc}</span> &middot; {team_esc}'
-        '<span style="float:right;color:#94a3b8;">VTAB Square Recruitment</span>'
+        '<div style="font-size:11.5px;color:#64748b;line-height:1.4;text-align:left;">'
+        f'<strong style="color:#0a1f44;">{co_esc}</strong> &middot; {team_esc} &middot; VTAB Square Recruitment'
         '</div>'
         '</div></div>'
     )

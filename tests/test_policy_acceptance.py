@@ -117,28 +117,32 @@ def test_universal_html_formats_headings_labels_dividers_and_links():
 
 
 def test_premium_email_ui_adapts_per_purpose():
-    cand_html = render_email_html(
+    invite_html = render_email_html(
         "Dear Kavya,\n\nRole : Data Analyst\nJoin link : https://meet.example/abc\n\nPlease choose a slot within 24 hours.\n",
         subject="Interview Invitation",
         template_key="sched_candidate_offer",
         company_name="VTAB Square",
     )
-    assert "background-color:#ffffff" in cand_html
-    assert "text-align:left;" in cand_html
-    assert "VTAB Square" in cand_html
-    assert "#0b2e6b" in cand_html
-    assert ">Join link &rarr;</a>" in cand_html
-    assert "border-right:3px solid #4f46e5" in cand_html
-    assert "<table" not in cand_html
+    assert "background-color:#ffffff" in invite_html
+    assert "VTAB Square" in invite_html
+    assert "#0b2e6b" in invite_html
+    assert "You're Invited to an Interview" in invite_html
+    assert ">Join link &rarr;</a>" in invite_html
+    assert "border-left:4px solid #f97316" in invite_html
+    assert "<table" not in invite_html
 
-    rec_html = render_email_html(
-        "Interview availability requested\n\nCandidate : Kavya\nRole : Data Analyst\nOpen Scheduling Page : https://x.example/s\n",
-        subject="Scheduling",
-        template_key="sched_admin_availability",
-        company_name="VTAB Square",
+    onb_html = render_email_html(
+        "Dear Kavya,\n\nConfirmed Onboarding Summary:\n- Joining Date : 2027-01-15\n",
+        subject="Onboarded",
+        template_key="candidate_officially_onboarded",
     )
-    assert "Interview Availability Needed" in rec_html
-    assert ">Open Scheduling Page &rarr;</a>" in rec_html
+    assert "Congratulations! You Are Officially Onboarded" in onb_html
+    assert "HR &amp; Onboarding" in onb_html
+
+    for rendered in (invite_html, onb_html, plain_text_to_html("Hello")):
+        assert "max-width" not in rendered
+        assert "margin:0 auto" not in rendered and "margin: auto" not in rendered
+        assert "width:100%" in rendered and "text-align:left" in rendered
 
 
 # ----------------------------------------------------------------------------- email content
