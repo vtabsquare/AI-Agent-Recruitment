@@ -462,7 +462,13 @@ def upload_candidate_document(
         s, "CANDIDATE_DOCUMENT_UPLOADED", application_id=app.id, actor="candidate",
         payload={"doc_key": doc_key, "filename": safe_orig, "size_bytes": len(data)},
     )
-    return docs[doc_key]
+    out = dict(docs[doc_key])
+    all_uploaded = all((docs.get(k) or {}).get("status") in ("UPLOADED", "VERIFIED") for k in REQUIRED_DOC_KEYS)
+    if all_uploaded and not wf.get("documents_submitted"):
+        sub_res = submit_candidate_documents(s, ctx, app_id)
+        out["auto_submitted"] = True
+        out["outbox_ids"] = sub_res.get("outbox_ids") or []
+    return out
 
 
 def submit_candidate_documents(s: Session, ctx: AppContext, app_id: str) -> dict[str, Any]:
@@ -478,6 +484,8 @@ def submit_candidate_documents(s: Session, ctx: AppContext, app_id: str) -> dict
     missing = [DOC_LABELS[k] for k in REQUIRED_DOC_KEYS if not docs.get(k) or docs[k].get("status") == "CORRECTION_REQUIRED"]
     if missing:
         raise ValueError("Please upload all required documents before submitting: " + ", ".join(missing))
+    if wf.get("documents_submitted"):
+        return {"status": wf.get("status", "Documents Submitted"), "outbox_ids": [], "already_submitted": True}
 
     sub_count = int(wf.get("doc_submission_count") or 0) + 1
     now_iso = utcnow().strftime("%Y-%m-%d %H:%M UTC")
@@ -534,10 +542,13 @@ def verify_candidate_documents(
         raise ValueError("Application not found.")
     wf = get_workflow_state(app)
     _ensure_not_declined(wf)
-    if not wf.get("documents_submitted"):
-        raise ValueError("Candidate has not submitted documents yet.")
-
     docs = dict(wf.get("documents") or {})
+    all_uploaded = all((docs.get(k) or {}).get("status") in ("UPLOADED", "VERIFIED") for k in REQUIRED_DOC_KEYS)
+    if not wf.get("documents_submitted"):
+        if all_uploaded:
+            wf["documents_submitted"] = True
+        else:
+            raise ValueError("Candidate has not submitted documents yet.")
     vars_ = _base_vars(s, ctx, app)
     vars_["note"] = note.strip()
     to_addr = (app.reply_to_addr or vars_["candidate_email"]).strip().lower()
@@ -993,6 +1004,7 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
         "selected": bool(wf.get("selected_at")),
         "rejected": bool(wf.get("rejected_at")),
         "documents_submitted": bool(wf.get("documents_submitted")),
+        "all_docs_uploaded": all((docs_map.get(k) or {}).get("status") in ("UPLOADED", "VERIFIED") for k in REQUIRED_DOC_KEYS),
         "documents_verified": bool(wf.get("documents_verified")),
         "onboarded": bool(wf.get("onboarded_at")),
         "policy": {

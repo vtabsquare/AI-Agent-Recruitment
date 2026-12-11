@@ -810,7 +810,7 @@
               <!-- Step 4-6: Document Verification -->
               <div style="background:#fff; border:1px solid var(--border); border-radius:8px; padding:12px; margin-top:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                  <strong style="font-size:0.92rem;">Document Verification ({{ 'Verified' if detail.onboarding.documents_verified else ('Submitted - Review Required' if detail.onboarding.documents_submitted else 'Awaiting Candidate Upload') }})</strong>
+                  <strong style="font-size:0.92rem;">Document Verification ({{ 'Verified' if detail.onboarding.documents_verified else ('Submitted - Review Required' if (detail.onboarding.documents_submitted or detail.onboarding.all_docs_uploaded) else 'Awaiting Candidate Upload') }})</strong>
                   {% if detail.onboarding.doc_deadline %}<span class="muted" style="font-size:0.8rem;">Deadline: {{ detail.onboarding.doc_deadline }}</span>{% endif %}
                 </div>
                 <form method="post" action="/dashboard/{{ detail.app.id }}/onboarding/verify-documents">
@@ -820,7 +820,7 @@
                       {% for doc in detail.onboarding.documents %}
                         <tr>
                           <td>
-                            {% if detail.onboarding.documents_submitted and not detail.onboarding.documents_verified %}
+                            {% if (detail.onboarding.documents_submitted or detail.onboarding.all_docs_uploaded) and not detail.onboarding.documents_verified %}
                               <input type="checkbox" name="correction_docs" value="{{ doc.key }}" />
                             {% else %}-{% endif %}
                           </td>
@@ -833,7 +833,7 @@
                             {% else %}-{% endif %}
                           </td>
                           <td style="white-space:nowrap;">
-                            {% if detail.onboarding.documents_submitted and not detail.onboarding.documents_verified and doc.status != 'VERIFIED' %}
+                            {% if (detail.onboarding.documents_submitted or detail.onboarding.all_docs_uploaded) and not detail.onboarding.documents_verified and doc.status != 'VERIFIED' %}
                               <button type="submit" name="action" value="APPROVE_ONE:{{ doc.key }}" class="btn btn-sm" style="background:#16a34a; color:#fff;">Approve</button>
                               <button type="submit" name="action" value="CORRECT_ONE:{{ doc.key }}" class="btn btn-sm" style="background:#d97706; color:#fff;">Correction</button>
                             {% else %}-{% endif %}
@@ -842,7 +842,7 @@
                       {% endfor %}
                     </tbody>
                   </table>
-                  {% if detail.onboarding.documents_submitted and not detail.onboarding.documents_verified %}
+                  {% if (detail.onboarding.documents_submitted or detail.onboarding.all_docs_uploaded) and not detail.onboarding.documents_verified %}
                     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px;">
                       <input name="note" placeholder="Verification / correction reason (optional)" style="flex:1; min-width:200px; padding:7px 10px; border:1px solid var(--border); border-radius:6px;" />
                       <button type="submit" name="action" value="APPROVE" class="btn" style="background:#16a34a; color:#fff;">Approve Documents</button>

@@ -3852,18 +3852,22 @@ def create_app(
 
     @app.post("/candidate/documents/{app_id}/upload", response_class=HTMLResponse)
     async def candidate_documents_upload(
-        request: Request, app_id: str, token: str = "", doc_key: str = Form(...), file: UploadFile = File(...)
+        request: Request, app_id: str, background_tasks: BackgroundTasks, token: str = "", doc_key: str = Form(...), file: UploadFile = File(...)
     ):
         from urllib.parse import quote
-        from app.agents.onboarding_workflow import upload_candidate_document, verify_candidate_portal_token
+        from app.agents.onboarding_workflow import _dispatch_best_effort, upload_candidate_document, verify_candidate_portal_token
         if not verify_candidate_portal_token(ctx, token, app_id):
             return HTMLResponse("<h1>403 Forbidden</h1><p>Invalid or expired document upload link.</p>", status_code=403)
         raw = await file.read()
         try:
             with ctx.db.session() as s:
-                upload_candidate_document(s, ctx, app_id, doc_key, file.filename or f"{doc_key}.pdf", raw)
+                res = upload_candidate_document(s, ctx, app_id, doc_key, file.filename or f"{doc_key}.pdf", raw)
+            oids = res.get("outbox_ids") or []
+            if oids:
+                background_tasks.add_task(_dispatch_best_effort, ctx, oids[0])
+            msg = "All required documents uploaded and submitted for verification." if res.get("auto_submitted") else "Document uploaded successfully."
             return RedirectResponse(
-                url=f"/candidate/documents/{app_id}?token={quote(token)}&ok={quote('Document uploaded successfully.')}",
+                url=f"/candidate/documents/{app_id}?token={quote(token)}&ok={quote(msg)}",
                 status_code=303,
             )
         except ValueError as e:
