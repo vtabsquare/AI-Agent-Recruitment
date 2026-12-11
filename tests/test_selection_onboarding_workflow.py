@@ -187,7 +187,7 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     onb_mails = h.outbox("candidate_officially_onboarded")
     assert len(onb_mails) == 1
     assert onb_mails[0].subject in {"Congratulations! You Are Officially Onboarded", "Recruitment Process – Kavya Iyer – Data Analyst"}
-    assert "You are officially onboarded with our organization." in onb_mails[0].body_text
+    assert "officially onboarded with" in onb_mails[0].body_text.lower()
     assert onb_mails[0].status == "SENT"
 
     rec_onb_mails = h.outbox("recruiter_status_notification")

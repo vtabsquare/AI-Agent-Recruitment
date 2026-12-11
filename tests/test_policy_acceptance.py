@@ -128,7 +128,7 @@ def test_premium_email_ui_adapts_per_purpose():
     assert "#0b2e6b" in invite_html
     assert "You're Invited to an Interview" in invite_html
     assert ">Join link</a>" in invite_html
-    assert "border-left:3px solid #d97706" in invite_html
+    assert "border-left:3px solid #f97316" in invite_html
     assert "<table" not in invite_html
 
     onb_html = render_email_html(
@@ -136,7 +136,7 @@ def test_premium_email_ui_adapts_per_purpose():
         subject="Onboarded",
         template_key="candidate_officially_onboarded",
     )
-    assert "You Are Officially Onboarded" in onb_html
+    assert "Congratulations! You Are Officially Onboarded" in onb_html
     assert "HR &amp; Onboarding" in onb_html
 
 

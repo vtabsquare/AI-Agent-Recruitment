@@ -3,11 +3,11 @@ subject: Application Status Update – {job_title}
 ---
 Dear {candidate_name},
 
-Thank you for applying for the {job_title} position.
+Thank you for taking the time to apply for the {job_title} position at {company_name}.
 
-After reviewing your application, we regret to inform you that your application has not been selected for the next stage.
+After carefully reviewing your profile against our current role requirements, we regret to inform you that we will not be moving forward with your application at this stage.
 
-We appreciate your interest and wish you success in your career.
+We truly appreciate your interest in {company_name} and encourage you to apply for future openings that match your skills and experience. We wish you every success in your career ahead.
 
 Best regards,
 {company_name} Recruitment Team
