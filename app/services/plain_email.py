@@ -318,6 +318,128 @@ def _render_body_blocks(escaped_body: str) -> str:
     return "\n".join(blocks)
 
 
+_CANDIDATE_TEMPLATE_KEYS = {
+    "acknowledgement", "shortlist", "not_proceeding", "candidate_rejected", "application_status",
+    "clarification_request", "invalid_resume", "missing_resume", "job_clarification", "job_role_info",
+    "no_application_found", "withdrawal_ack", "withdrawal_which", "sched_candidate_offer",
+    "sched_candidate_confirmation", "sched_candidate_confirmation_live", "sched_candidate_message",
+    "sched_candidate_reminder", "sched_interview_reminder", "sched_interview_reminder_live",
+    "phase3_interview_invitation", "candidate_selected", "candidate_policy_offer",
+    "candidate_doc_verification", "candidate_doc_correction", "candidate_officially_onboarded",
+    "candidate_onboarding_initiated", "candidate_onboarding_status",
+    "p4_onboarding_invitation", "p4_onboarding_reminder", "p4_onboarding_reply",
+}
+
+
+def _render_candidate_formal_html(
+    text: str,
+    *,
+    company_name: str = "VTAB Square",
+) -> str:
+    """Formal, left-aligned corporate email HTML for candidates: plain white background, no cards/boxes, clear text & CTAs."""
+    escaped_body = html.escape(text.strip("\n"), quote=False)
+    lines = escaped_body.split("\n")
+    blocks: list[str] = []
+    btn_buffer: list[str] = []
+    last_blank = False
+
+    def flush_btns() -> None:
+        nonlocal btn_buffer
+        if btn_buffer:
+            blocks.append('<div style="margin:10px 0;">' + "".join(btn_buffer) + "</div>")
+            btn_buffer = []
+
+    for escaped_line in lines:
+        s = escaped_line.strip()
+        if not s:
+            flush_btns()
+            if not last_blank:
+                blocks.append('<div style="height:8px;line-height:8px;">&nbsp;</div>')
+                last_blank = True
+            continue
+        last_blank = False
+
+        if s.startswith(("SCHED-TOKEN:", "EVAL-DECISION-TOKEN:")):
+            continue
+
+        m_btn = _POLICY_BTN_RE.match(escaped_line)
+        if m_btn:
+            label, url = m_btn.group(1), m_btn.group(2)
+            if label.startswith("Yes"):
+                btn_buffer.append(
+                    f'<a href="{url}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
+                    f'text-decoration:none;font-weight:600;font-size:13.5px;padding:8px 18px;'
+                    f'border-radius:4px;margin:2px 8px 2px 0;">{label}</a>'
+                )
+            else:
+                btn_buffer.append(
+                    f'<a href="{url}" style="display:inline-block;background-color:#ffffff;color:#334155;'
+                    f'border:1px solid #cbd5e1;text-decoration:none;font-weight:600;font-size:13.5px;'
+                    f'padding:7px 16px;border-radius:4px;margin:2px 6px 2px 0;">{label}</a>'
+                )
+            continue
+
+        flush_btns()
+
+        if _DIVIDER_RE.match(s):
+            blocks.append('<hr style="border:none;border-top:1px solid #e2e8f0;margin:14px 0;">')
+            continue
+
+        if _SECTION_HEADING_RE.match(s):
+            blocks.append(
+                f'<div style="margin:14px 0 4px 0;font-size:14px;font-weight:700;color:#0f172a;">'
+                f'{escaped_line}</div>'
+            )
+            continue
+
+        m_kv = _KV_LINE_RE.match(escaped_line)
+        if m_kv and not m_kv.group(2).lower().startswith(("http", "note", "please")):
+            indent, key, sep, val = m_kv.groups()
+            key_clean = key.strip().lower()
+            val_s = val.strip()
+            if not val_s:
+                continue
+            if key_clean in _CTA_LABELS and _URL_RE.fullmatch(val_s):
+                blocks.append(
+                    f'<div style="margin:10px 0;">'
+                    f'<a href="{val_s}" style="display:inline-block;background-color:#0b2e6b;color:#ffffff;'
+                    f'text-decoration:none;font-weight:600;font-size:13.5px;padding:8px 18px;'
+                    f'border-radius:4px;">{key.strip()}</a></div>'
+                )
+                continue
+            blocks.append(
+                f'<div style="margin:2px 0;font-size:14px;line-height:1.55;color:#1e293b;">'
+                f'{indent}<strong style="color:#0f172a;">{key}{sep}</strong>{_linkify_urls(val)}</div>'
+            )
+            continue
+
+        if s.startswith("- "):
+            bullet_txt = s[2:].strip()
+            blocks.append(
+                f'<div style="margin:2px 0 2px 12px;font-size:14px;line-height:1.55;color:#1e293b;">'
+                f'&bull; {_linkify_urls(bullet_txt)}</div>'
+            )
+            continue
+
+        blocks.append(
+            f'<div style="margin:2px 0;font-size:14px;line-height:1.6;color:#1e293b;">{_linkify_urls(escaped_line)}</div>'
+        )
+
+    flush_btns()
+    co_esc = html.escape(company_name, quote=False)
+    body_html = "\n".join(blocks)
+    return (
+        '<div style="margin:0;padding:0;background-color:#ffffff;'
+        'font-family:\'Segoe UI\',Roboto,Arial,Helvetica,sans-serif;color:#1e293b;">'
+        '<div style="max-width:640px;margin:0;padding:8px 4px;background-color:#ffffff;text-align:left;">'
+        f'<div>{body_html}</div>'
+        '<hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0 10px 0;">'
+        f'<div style="font-size:12.5px;color:#64748b;line-height:1.5;">'
+        f'<strong style="color:#0b2e6b;">{co_esc}</strong> &middot; Recruitment &amp; Talent Acquisition</div>'
+        '</div></div>'
+    )
+
+
 def render_email_html(
     text: str,
     *,
@@ -325,9 +447,11 @@ def render_email_html(
     template_key: str = "",
     company_name: str = "VTAB Square",
 ) -> str:
-    """Universal, compact white-background email HTML with navy/orange branding, structured grid, and pill CTAs."""
+    """Render formal corporate HTML for candidate emails and structured portal HTML for recruiter/admin emails."""
     if not (text or "").strip():
         return ""
+    if template_key in _CANDIDATE_TEMPLATE_KEYS:
+        return _render_candidate_formal_html(text, company_name=company_name)
     eyebrow, headline, subtitle, team_label = _EMAIL_HEADERS.get(
         template_key,
         ("Recruitment Update", subject.strip() or f"{company_name} Update", "Automated recruitment communication.", "Recruitment Team"),
