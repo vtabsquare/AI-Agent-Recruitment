@@ -150,10 +150,12 @@ def test_doc_verification_email_is_plain_text_with_policy_attached(h):
     app, c = _selected(h)
     pol = h.outbox("candidate_policy_offer", to=CAND)[-1]
     assert pol.status == "SENT"
-    assert [a["filename"] for a in pol.attachment_paths] == ["Code_of_Conduct.pdf"]
+    assert len(pol.attachment_paths) == 1
+    att_name = pol.attachment_paths[0]["filename"]
+    assert "Policy_Agreement" in att_name and att_name.endswith(".pdf")
     body = pol.body_text
     for needle in ("Yes, I Am Interested:", "Not Interested:", "/candidate/policy/respond?token=",
-                   "YES, I AM INTERESTED", "NO, I AM NOT INTERESTED", "Code_of_Conduct.pdf", app.id):
+                   "YES, I AM INTERESTED", "NO, I AM NOT INTERESTED", att_name, app.id):
         assert needle in body, needle
     assert "Yes, I Am Interested" in pol.body_html and "Not Interested" in pol.body_html
     assert "<table" not in pol.body_html

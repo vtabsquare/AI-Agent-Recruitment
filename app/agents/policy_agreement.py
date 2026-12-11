@@ -130,6 +130,28 @@ def _pdf_esc(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+def _estimate_text_width(text: str, font_size: float, *, bold: bool = False) -> float:
+    """Approximate Helvetica/Helvetica-Bold string width in points for visual centering."""
+    w = 0.0
+    for ch in text:
+        if ch in "iIl1|!.,:;`' ":
+            w += 0.28
+        elif ch in "ftjr()-[]/\\":
+            w += 0.34
+        elif ch in "MWmw@%&":
+            w += 0.78
+        elif ch.isupper():
+            w += 0.64
+        else:
+            w += 0.52
+    return w * font_size * (1.06 if bold else 1.0)
+
+
+def _center_x(text: str, font_size: float, *, bold: bool = False, box_x: float = 0.0, box_w: float = 612.0) -> float:
+    tw = _estimate_text_width(text, font_size, bold=bold)
+    return round(max(box_x + 16.0, box_x + (box_w - tw) / 2.0), 1)
+
+
 def generate_policy_agreement_pdf(
     *,
     candidate_name: str,
@@ -161,21 +183,20 @@ def generate_policy_agreement_pdf(
         p1.append(f"BT /F1 9.5 Tf 1 1 1 rg 48 {y} Td ({_pdf_esc(line)}) Tj ET")
         y -= 13
     # Right brand block
-    p1.append("1 1 1 rg 465 715 98 54 re f")
-    p1.append("0.039 0.141 0.345 rg 469 721 90 42 re f")
-    p1.append("BT /F2 10 Tf 1 1 1 rg 476 742 Td (VTAB SQUARE) Tj ET")
-    p1.append("BT /F1 7.5 Tf 0.98 0.75 0.14 rg 476 729 Td (NOW PART OF SIROCO) Tj ET")
+    p1.append("1 1 1 rg 456 715 108 54 re f")
+    p1.append("0.039 0.141 0.345 rg 460 720 100 44 re f")
+    p1.append(f"BT /F2 10 Tf 1 1 1 rg {_center_x('VTAB SQUARE', 10, bold=True, box_x=460, box_w=100)} 743 Td (VTAB SQUARE) Tj ET")
+    p1.append(f"BT /F1 7.2 Tf 0.98 0.75 0.14 rg {_center_x('NOW PART OF SIROCO', 7.2, box_x=460, box_w=100)} 729 Td (NOW PART OF SIROCO) Tj ET")
     # Center cover text
-    p1.append("BT /F2 13 Tf 1 1 1 rg 255 470 Td (Prepared for) Tj ET")
+    role_line = f"{designation} ({emp_type})"
+    meta_line = f"Application ID: {application_id}  |  Policy Version: v{policy_version}"
+    doc_title = "Policy Agreement Document"
+    p1.append(f"BT /F2 13 Tf 1 1 1 rg {_center_x('Prepared for', 13, bold=True)} 470 Td (Prepared for) Tj ET")
     p1.append("0.4 0.5 0.7 rg 160 454 292 1 re f")
-    p1.append(f"BT /F2 17 Tf 1 1 1 rg 48 424 Td ({_pdf_esc(candidate_name)}) Tj ET")
-    p1.append(
-        f"BT /F1 12 Tf 0.88 0.92 1 rg 48 402 Td ({_pdf_esc(designation + ' (' + emp_type + ')')}) Tj ET"
-    )
-    p1.append(
-        f"BT /F1 10.5 Tf 0.85 0.90 1 rg 48 382 Td ({_pdf_esc('Application ID: ' + application_id + '  |  Policy Version: v' + str(policy_version))}) Tj ET"
-    )
-    p1.append("BT /F2 13 Tf 1 1 1 rg 48 345 Td (Policy Agreement Document) Tj ET")
+    p1.append(f"BT /F2 17 Tf 1 1 1 rg {_center_x(candidate_name, 17, bold=True)} 424 Td ({_pdf_esc(candidate_name)}) Tj ET")
+    p1.append(f"BT /F1 12 Tf 0.88 0.92 1 rg {_center_x(role_line, 12)} 402 Td ({_pdf_esc(role_line)}) Tj ET")
+    p1.append(f"BT /F1 10.5 Tf 0.85 0.90 1 rg {_center_x(meta_line, 10.5)} 382 Td ({_pdf_esc(meta_line)}) Tj ET")
+    p1.append(f"BT /F2 13 Tf 1 1 1 rg {_center_x(doc_title, 13, bold=True)} 345 Td ({doc_title}) Tj ET")
     # Confidentiality footer
     p1.append("BT /F2 10 Tf 0.039 0.141 0.345 rg 48 82 Td (Statement of Confidentiality) Tj ET")
     conf_text = (
@@ -201,8 +222,8 @@ def generate_policy_agreement_pdf(
         for line in header_contact:
             parts.append(f"BT /F1 8.5 Tf 1 1 1 rg 48 {hy} Td ({_pdf_esc(line)}) Tj ET")
             hy -= 11
-        parts.append("BT /F2 9.5 Tf 1 1 1 rg 472 766 Td (VTAB SQUARE) Tj ET")
-        parts.append("BT /F1 7.5 Tf 0.98 0.75 0.14 rg 472 753 Td (NOW PART OF SIROCO) Tj ET")
+        parts.append("BT /F2 9.5 Tf 1 1 1 rg 460 766 Td (VTAB SQUARE) Tj ET")
+        parts.append("BT /F1 7.5 Tf 0.98 0.75 0.14 rg 460 753 Td (NOW PART OF SIROCO) Tj ET")
         return parts
 
     # ---- PAGE 2: DYNAMIC TERMS & RESIGNATION POLICY ----
@@ -454,3 +475,85 @@ def get_policy_agreement_attachment(ctx: AppContext, s: Session, app_id: str) ->
         "policy_agreement_id": ag.id,
         "policy_version": ag.policy_version,
     }
+
+
+def auto_generate_policy_agreement_from_profile(
+    ctx: AppContext,
+    s: Session,
+    app: Application,
+    *,
+    actor: str = "system",
+) -> CandidatePolicyAgreement:
+    """Automatically generate a candidate-specific Policy Agreement PDF from profile & job details (no manual step)."""
+    existing = get_active_policy_agreement(s, app.id)
+    if existing is not None:
+        return existing
+
+    job = s.get(JobOpening, app.job_id) if app.job_id else None
+    snap = dict(app.profile_snapshot or {})
+    wf = dict(snap.get("onboarding_workflow") or {})
+    saved = dict(wf.get("onboarding_details") or {})
+
+    designation = _clean_str(saved.get("role_designation")) or (job.title if job else "Selected Candidate")
+    exp_years_raw = snap.get("years_experience") or snap.get("total_experience_years") or 0
+    try:
+        exp_years = float(exp_years_raw or 0)
+    except Exception:
+        exp_years = 0.0
+
+    explicit_type = _clean_str(saved.get("employment_type"))
+    if explicit_type in ("Internship", "FTE"):
+        emp_type = explicit_type
+    elif "intern" in designation.lower() or exp_years < 1.0:
+        emp_type = "Internship"
+    else:
+        emp_type = "FTE"
+
+    work_location = _clean_str(saved.get("work_location")) or "Remote"
+
+    if emp_type == "Internship":
+        raw_terms: dict[str, Any] = {
+            "employment_type": "Internship",
+            "designation": designation,
+            "internship_months": "3",
+            "internship_compensation": "Unpaid",
+            "training_months": "2",
+            "stipend": "As per VTAB Square internship training structure",
+            "probation_months": "4",
+            "probation_salary": "As per VTAB Square probation structure",
+            "post_probation_months": "5",
+            "post_probation_salary": "As per VTAB Square post-probation structure",
+            "work_start_time": "09:30 AM",
+            "work_end_time": "06:30 PM",
+            "work_location": work_location,
+            "leave_policy": "12 paid leaves per year after probation; prior manager approval required.",
+            "salary_payout_day": "5th of every month",
+            "resignation_threshold_months": "11",
+            "early_resignation_penalty_months": "3",
+            "notice_period_days": "90",
+            "notice_failure_penalty_months": "5",
+        }
+    else:
+        raw_terms = {
+            "employment_type": "FTE",
+            "designation": designation,
+            "internship_months": "0",
+            "internship_compensation": "Not Applicable",
+            "training_months": "2",
+            "stipend": "As per VTAB Square training structure",
+            "probation_months": "4",
+            "probation_salary": "As per VTAB Square probation structure",
+            "post_probation_months": "6",
+            "post_probation_salary": "As per VTAB Square FTE compensation structure",
+            "work_start_time": "09:30 AM",
+            "work_end_time": "06:30 PM",
+            "work_location": work_location,
+            "leave_policy": "12 paid leaves per year after probation; prior manager approval required.",
+            "salary_payout_day": "5th of every month",
+            "resignation_threshold_months": "11",
+            "early_resignation_penalty_months": "3",
+            "notice_period_days": "90",
+            "notice_failure_penalty_months": "5",
+        }
+
+    return approve_and_generate_policy_agreement(ctx, s, app.id, raw_terms, actor=actor)

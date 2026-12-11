@@ -215,9 +215,18 @@ def _append_history(wf: dict[str, Any], status: str, actor: str, note: str, outb
 
 # --------------------------------------------------------------------------- Step 1: Recruiter Approve / Reject
 def _resolve_policy_attachments(ctx: AppContext, s: Session, app: Application) -> list[dict[str, Any]]:
+    from app.agents.policy_agreement import auto_generate_policy_agreement_from_profile
+
     personal = get_policy_agreement_attachment(ctx, s, app.id)
     if personal:
         return [personal]
+    try:
+        auto_generate_policy_agreement_from_profile(ctx, s, app, actor="system")
+        personal = get_policy_agreement_attachment(ctx, s, app.id)
+        if personal:
+            return [personal]
+    except Exception:
+        pass
     return policy_attachments(ctx)
 
 

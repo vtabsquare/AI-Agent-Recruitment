@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.communication import enqueue_email
-from app.agents.policy_agreement import _build_pdf, _pdf_esc, _wrap_text, get_active_policy_agreement
+from app.agents.policy_agreement import _build_pdf, _center_x, _pdf_esc, _wrap_text, get_active_policy_agreement
 from app.context import AppContext
 from app.db.models import Application, Candidate, CandidateOfferLetter, EmailOutbox, JobOpening, new_id
 from app.services.workflow import audit, record_event
@@ -184,8 +184,8 @@ def generate_offer_letter_pdf(
             "BT /F1 8.5 Tf 1 1 1 rg 48 757 Td (sales@sirocotech.com) Tj ET",
             "BT /F1 8.5 Tf 1 1 1 rg 48 744 Td (US: (844) 708-0008) Tj ET",
             "BT /F1 8.5 Tf 1 1 1 rg 48 731 Td (IND: (996) 258-7975) Tj ET",
-            "BT /F2 10.5 Tf 1 1 1 rg 465 760 Td (VTAB SQUARE) Tj ET",
-            "BT /F1 7.5 Tf 0.96 0.65 0.25 rg 465 747 Td (NOW PART OF SIROCO) Tj ET",
+            "BT /F2 9.5 Tf 1 1 1 rg 460 760 Td (VTAB SQUARE) Tj ET",
+            "BT /F1 7.5 Tf 0.96 0.65 0.25 rg 460 747 Td (NOW PART OF SIROCO) Tj ET",
             "0.039 0.141 0.345 rg 0 0 612 38 re f",
             "BT /F2 8.5 Tf 1 1 1 rg 48 15 Td (SIROCO  |  Technology for Smarter Life  -  VTAB Square Pvt Ltd) Tj ET",
             f"BT /F2 9 Tf 1 1 1 rg 554 15 Td ({page_no}) Tj ET",
@@ -201,16 +201,16 @@ def generate_offer_letter_pdf(
         "BT /F1 9 Tf 1 1 1 rg 48 742 Td (sales@sirocotech.com) Tj ET",
         "BT /F1 9 Tf 1 1 1 rg 48 728 Td (US: (844) 708-0008) Tj ET",
         "BT /F1 9 Tf 1 1 1 rg 48 714 Td (IND: (996) 258-7975) Tj ET",
-        "1 1 1 rg 465 716 98 52 re f",
-        "0.039 0.141 0.345 rg 469 720 90 44 re f",
-        "BT /F2 9.5 Tf 1 1 1 rg 476 742 Td (VTAB SQUARE) Tj ET",
-        "BT /F1 7 Tf 0.96 0.65 0.25 rg 476 729 Td (NOW PART OF SIROCO) Tj ET",
-        "BT /F2 13 Tf 1 1 1 rg 255 470 Td (Prepared for) Tj ET",
+        "1 1 1 rg 456 716 108 52 re f",
+        "0.039 0.141 0.345 rg 460 720 100 44 re f",
+        f"BT /F2 9.5 Tf 1 1 1 rg {_center_x('VTAB SQUARE', 9.5, bold=True, box_x=460, box_w=100)} 743 Td (VTAB SQUARE) Tj ET",
+        f"BT /F1 7 Tf 0.96 0.65 0.25 rg {_center_x('NOW PART OF SIROCO', 7, box_x=460, box_w=100)} 729 Td (NOW PART OF SIROCO) Tj ET",
+        f"BT /F2 13 Tf 1 1 1 rg {_center_x('Prepared for', 13, bold=True)} 470 Td (Prepared for) Tj ET",
         "0.65 0.76 0.95 RG 0.8 w 160 455 m 452 455 l S",
-        f"BT /F2 18 Tf 1 1 1 rg 48 424 Td ({_pdf_esc(cand_name)}) Tj ET",
-        f"BT /F1 12 Tf 0.85 0.91 1 rg 48 400 Td ({_pdf_esc(designation + ' (' + emp_type + ')')}) Tj ET",
-        f"BT /F1 10 Tf 0.80 0.87 0.98 rg 48 380 Td ({_pdf_esc('Application ID: ' + application_id + '  |  Offer ID: ' + offer_id)}) Tj ET",
-        "BT /F2 13 Tf 1 1 1 rg 264 340 Td (Offer Letter) Tj ET",
+        f"BT /F2 18 Tf 1 1 1 rg {_center_x(cand_name, 18, bold=True)} 424 Td ({_pdf_esc(cand_name)}) Tj ET",
+        f"BT /F1 12 Tf 0.85 0.91 1 rg {_center_x(designation + ' (' + emp_type + ')', 12)} 400 Td ({_pdf_esc(designation + ' (' + emp_type + ')')}) Tj ET",
+        f"BT /F1 10 Tf 0.80 0.87 0.98 rg {_center_x('Application ID: ' + application_id + '  |  Offer ID: ' + offer_id, 10)} 380 Td ({_pdf_esc('Application ID: ' + application_id + '  |  Offer ID: ' + offer_id)}) Tj ET",
+        f"BT /F2 13 Tf 1 1 1 rg {_center_x('Offer Letter', 13, bold=True)} 340 Td (Offer Letter) Tj ET",
         "1 1 1 rg 0 0 612 112 re f",
         "BT /F2 10.5 Tf 0.039 0.141 0.345 rg 48 82 Td (Statement of Confidentiality) Tj ET",
     ]
