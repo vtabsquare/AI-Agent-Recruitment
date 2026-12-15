@@ -54,6 +54,7 @@ ONBOARDING_STATUSES: tuple[str, ...] = (
     "Not Interested",
     "Awaiting Policy Acceptance",
     "Documents Submitted",
+    "Offer Letter Preparation",
     "Offer Sent",
     "Offer Accepted",
     "Offer Rejected",
@@ -72,6 +73,7 @@ STATUS_NEXT_STEPS: dict[str, str] = {
     "Not Interested": "You told us you are not interested in continuing. Your onboarding for this role has been closed.",
     "Awaiting Policy Acceptance": "Your documents are verified. Please reply \"YES, I AM INTERESTED\" to the Document Verification email to accept the company policy and complete your onboarding.",
     "Documents Submitted": "Thank you for submitting your documents. Our recruiter is currently reviewing and verifying them.",
+    "Offer Letter Preparation": "Your documents have been approved! Our recruiter is preparing your Offer Letter.",
     "Offer Sent": "Your documents have been verified and your personalized Offer Letter has been sent to your email. Please review and click ACCEPT OFFER or REJECT OFFER.",
     "Offer Accepted": "Thank you for accepting the offer! Your official onboarding confirmation is being finalized.",
     "Offer Rejected": "You have rejected the offer. Your onboarding process for this role has been closed.",
@@ -691,8 +693,8 @@ def policy_gate_open(ctx: AppContext, wf: dict[str, Any]) -> bool:
 
 
 def complete_onboarding_if_ready(s: Session, ctx: AppContext, app: Application, *, actor: str) -> dict[str, Any]:
-    """Automated Offer Letter issuance after document verification (held until policy accepted), then onboarding on Offer Accept."""
-    from app.agents.offer_letter import issue_offer_letter
+    """Automated Offer Letter Preparation after document verification (held until policy accepted), then onboarding on Offer Accept."""
+    from app.agents.offer_letter import prepare_offer_letter
 
     wf = get_workflow_state(app)
     if wf.get("onboarded_at") or not wf.get("documents_verified"):
@@ -702,7 +704,7 @@ def complete_onboarding_if_ready(s: Session, ctx: AppContext, app: Application, 
         if wf.get("status") != STATUS_AWAITING_POLICY:
             wf["status"] = STATUS_AWAITING_POLICY
             _append_history(wf, STATUS_AWAITING_POLICY, actor,
-                            "Documents verified - offer letter will be issued automatically once the candidate accepts "
+                            "Documents verified - offer letter preparation will unlock once the candidate accepts "
                             "the company policy")
             _save_workflow_state(s, app, wf)
             record_event(s, "ONBOARDING_AWAITING_POLICY", application_id=app.id, actor=actor,
@@ -710,7 +712,7 @@ def complete_onboarding_if_ready(s: Session, ctx: AppContext, app: Application, 
         return {"status": STATUS_AWAITING_POLICY, "outbox_id": None, "awaiting_policy": True}
     if wf.get("offer_status") == "ACCEPTED":
         return approve_and_send_onboarding(s, ctx, app.id, default_onboarding_form(s, ctx, app), actor=actor)
-    return issue_offer_letter(s, ctx, app, actor=actor)
+    return prepare_offer_letter(s, ctx, app, actor=actor)
 
 
 def approve_and_send_onboarding(
@@ -885,14 +887,30 @@ def retry_onboarding_email(s: Session, app_id: str, outbox_id: str, *, actor: st
     return True
 
 
-def _offer_summary(s: Session, app_id: str) -> dict[str, Any]:
-    from app.agents.offer_letter import get_active_offer_letter
+def _offer_summary(s: Session, app: Application, wf: dict[str, Any]) -> dict[str, Any]:
+    from app.agents.offer_letter import get_active_offer_letter, resolve_offer_details
 
-    ofr = get_active_offer_letter(s, app_id)
+    ofr = get_active_offer_letter(s, app.id)
     if ofr is None:
-        return {"exists": False, "status": "", "offer_id": "", "version": 0, "filename": "", "details": {}}
+        ready_for_prep = bool(wf.get("documents_verified")) and not wf.get("rejected_at")
+        return {
+            "exists": False,
+            "preparation": ready_for_prep,
+            "previewed": bool(wf.get("offer_previewed")),
+            "joining_date": wf.get("offer_joining_date") or (wf.get("onboarding_details") or {}).get("joining_date") or "",
+            "preview_joining_date": wf.get("offer_preview_joining_date") or "",
+            "status": wf.get("offer_status") or ("PREPARATION" if ready_for_prep else ""),
+            "offer_id": "",
+            "version": 0,
+            "filename": wf.get("offer_preview_filename") or "",
+            "details": {},
+        }
     return {
         "exists": True,
+        "preparation": False,
+        "previewed": True,
+        "joining_date": (ofr.details_json or {}).get("joining_date") or wf.get("offer_joining_date") or "",
+        "preview_joining_date": (ofr.details_json or {}).get("joining_date") or "",
         "offer_id": ofr.id,
         "version": ofr.offer_version,
         "status": ofr.status,
@@ -932,7 +950,7 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
         step_num = 3
     elif cur in ("Onboarded", "Joining Instructions Sent", "Joining Confirmed", "Joined") or wf.get("onboarded_at"):
         step_num = 9
-    elif cur in ("Offer Sent", "Offer Accepted") or wf.get("documents_verified"):
+    elif cur in ("Offer Letter Preparation", "Offer Sent", "Offer Accepted") or wf.get("documents_verified"):
         step_num = 8
     elif wf.get("documents_submitted") or cur == "Documents Submitted":
         step_num = 6
@@ -1020,7 +1038,7 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
             "documents": list(wf.get("policy_documents") or []),
         },
         "not_interested": wf.get("policy_status") == POLICY_DECLINED,
-        "offer": _offer_summary(s, app.id),
+        "offer": _offer_summary(s, app, wf),
         "doc_deadline": wf.get("doc_deadline") or "",
         "documents": doc_items,
         "form": default_onboarding_form(s, ctx, app),

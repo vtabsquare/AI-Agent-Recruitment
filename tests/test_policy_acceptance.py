@@ -283,7 +283,12 @@ def test_onboarding_waits_for_policy_acceptance_then_completes(h):
 
     _reply(h, "YES, I AM INTERESTED")
     wf = _wf(h, app.id)
-    assert wf["policy_status"] == "Accepted" and wf["status"] == "Offer Sent"
+    assert wf["policy_status"] == "Accepted" and wf["status"] == "Offer Letter Preparation"
+
+    # Recruiter selects Joining Date, previews, and sends Offer Letter
+    assert c.post(f"/dashboard/{app.id}/offer-letter/preview", data={"joining_date": "2027-01-15"}, follow_redirects=False).status_code == 303
+    assert c.post(f"/dashboard/{app.id}/offer-letter/send", data={"joining_date": "2027-01-15"}, follow_redirects=False).status_code == 303
+    h.run()
     ofr_mail = h.outbox("candidate_offer_letter", to=CAND)
     assert len(ofr_mail) == 1 and ofr_mail[0].status == "SENT"
 

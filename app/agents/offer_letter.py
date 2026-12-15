@@ -22,9 +22,12 @@ from app.services.workflow import audit, record_event
 OFFER_ACCEPT = "ACCEPT"
 OFFER_REJECT = "REJECT"
 
+STATUS_OFFER_PREP = "Offer Letter Preparation"
 STATUS_OFFER_SENT = "Offer Sent"
 STATUS_OFFER_ACCEPTED = "Offer Accepted"
 STATUS_OFFER_REJECTED = "Offer Rejected"
+
+_JOINING_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
@@ -94,7 +97,13 @@ def verify_offer_decision_token(ctx: AppContext, token: str) -> tuple[str, str, 
     return app_id, offer_id, decision
 
 
-def resolve_offer_details(s: Session, ctx: AppContext, app: Application) -> dict[str, str]:
+def resolve_offer_details(
+    s: Session,
+    ctx: AppContext,
+    app: Application,
+    *,
+    joining_date_override: str = "",
+) -> dict[str, str]:
     """Assemble verified & HR-approved employment details for an offer letter without hardcoding."""
     from app.agents.onboarding_workflow import default_onboarding_form, get_workflow_state
 
@@ -146,7 +155,7 @@ def resolve_offer_details(s: Session, ctx: AppContext, app: Application) -> dict
         "candidate_address": candidate_address,
         "designation": designation,
         "employment_type": emp_type,
-        "joining_date": _clean(saved.get("joining_date")) or _clean(form.get("joining_date")),
+        "joining_date": _clean(joining_date_override) or _clean(wf.get("offer_joining_date")) or _clean(saved.get("joining_date")) or _clean(form.get("joining_date")),
         "work_location": _clean(pa_terms.get("work_location")) or _clean(saved.get("work_location")) or _clean(form.get("work_location")),
         "reporting_manager": _clean(saved.get("reporting_manager")) or _clean(form.get("reporting_manager")),
         "compensation_summary": comp_summary,
@@ -324,14 +333,141 @@ def get_offer_letter_attachment(ctx: AppContext, s: Session, app_id: str) -> lis
     }]
 
 
-def issue_offer_letter(
+def _validate_joining_date(joining_date: str) -> str:
+    jd = _clean(joining_date)
+    if not jd or not _JOINING_DATE_RE.fullmatch(jd):
+        raise ValueError("Please select a valid Joining Date (YYYY-MM-DD).")
+    return jd
+
+
+def prepare_offer_letter(
     s: Session,
     ctx: AppContext,
     app: Application,
     *,
     actor: str = "recruiter",
 ) -> dict[str, Any]:
-    """Generate and email a personalized Offer Letter PDF ONLY after document verification approval."""
+    """Enter Offer Letter Preparation stage immediately after document verification approval."""
+    from app.agents.onboarding_workflow import (
+        _append_history,
+        _ensure_not_declined,
+        _save_workflow_state,
+        get_workflow_state,
+        policy_gate_open,
+    )
+
+    wf = get_workflow_state(app)
+    if not wf.get("documents_verified"):
+        raise ValueError("Documents must be approved before preparing the Offer Letter.")
+    _ensure_not_declined(wf)
+    if wf.get("onboarded_at"):
+        return {"status": wf.get("status", "Onboarded"), "already_onboarded": True}
+    if not policy_gate_open(ctx, wf):
+        if wf.get("status") != "Awaiting Policy Acceptance":
+            wf["status"] = "Awaiting Policy Acceptance"
+            _append_history(
+                wf,
+                "Awaiting Policy Acceptance",
+                actor,
+                "Documents verified - offer letter preparation will unlock once candidate accepts the company policy",
+            )
+            _save_workflow_state(s, app, wf)
+        return {"status": "Awaiting Policy Acceptance", "awaiting_policy": True}
+
+    if wf.get("offer_status") in ("PREPARATION", "PREVIEW", "SENT", "ACCEPTED", "REJECTED"):
+        return {"status": wf.get("status", STATUS_OFFER_PREP), "offer_status": wf.get("offer_status")}
+
+    wf["status"] = STATUS_OFFER_PREP
+    wf["offer_status"] = "PREPARATION"
+    _append_history(
+        wf,
+        STATUS_OFFER_PREP,
+        actor,
+        "Documents approved - Offer Letter Preparation opened (select Joining Date, preview, and send)",
+    )
+    _save_workflow_state(s, app, wf)
+    record_event(s, "OFFER_LETTER_PREPARATION", application_id=app.id, actor=actor, payload={})
+    audit(s, "offer_letter", "OFFER_LETTER_PREPARATION", application_id=app.id, detail={"actor": actor})
+    return {"status": STATUS_OFFER_PREP, "offer_status": "PREPARATION"}
+
+
+def preview_offer_letter(
+    s: Session,
+    ctx: AppContext,
+    app: Application,
+    *,
+    joining_date: str,
+    actor: str = "recruiter",
+) -> dict[str, Any]:
+    """Generate and store a personalized Offer Letter PDF preview with the recruiter's selected Joining Date."""
+    from app.agents.onboarding_workflow import (
+        _ensure_not_declined,
+        _save_workflow_state,
+        get_workflow_state,
+        policy_gate_open,
+    )
+
+    wf = get_workflow_state(app)
+    if not wf.get("documents_verified"):
+        raise ValueError("Offer letter cannot be previewed until candidate documents are approved.")
+    _ensure_not_declined(wf)
+    if not policy_gate_open(ctx, wf):
+        raise ValueError("Candidate must accept the company policy before previewing the Offer Letter.")
+    if wf.get("offer_status") in ("SENT", "ACCEPTED"):
+        existing = get_active_offer_letter(s, app.id)
+        return {
+            "status": wf.get("status", STATUS_OFFER_SENT),
+            "joining_date": (existing.details_json or {}).get("joining_date", "") if existing else _clean(wf.get("offer_joining_date")),
+            "storage_key": existing.storage_key if existing else _clean(wf.get("offer_preview_storage_key")),
+            "filename": existing.filename if existing else _clean(wf.get("offer_preview_filename")),
+            "already_sent": True,
+        }
+
+    jd = _validate_joining_date(joining_date)
+    details = resolve_offer_details(s, ctx, app, joining_date_override=jd)
+    safe_cand = _SAFE_NAME_RE.sub("_", details["candidate_name"]).strip("_") or "Candidate"
+    preview_fname = f"{safe_cand}_Offer_Letter_Preview.pdf"
+    preview_key = f"offer_letters/{app.id}/preview/{preview_fname}"
+    pdf_bytes = generate_offer_letter_pdf(application_id=app.id, offer_id="PREVIEW", details=details)
+    ctx.storage.put(preview_key, pdf_bytes, "application/pdf")
+
+    onb_details = dict(wf.get("onboarding_details") or {})
+    onb_details["joining_date"] = jd
+    wf["onboarding_details"] = onb_details
+    wf["offer_joining_date"] = jd
+    wf["offer_previewed"] = True
+    wf["offer_preview_joining_date"] = jd
+    wf["offer_preview_storage_key"] = preview_key
+    wf["offer_preview_filename"] = preview_fname
+    wf["offer_status"] = "PREVIEW"
+    wf["status"] = STATUS_OFFER_PREP
+    _save_workflow_state(s, app, wf)
+    record_event(
+        s,
+        "OFFER_LETTER_PREVIEWED",
+        application_id=app.id,
+        actor=actor,
+        payload={"joining_date": jd, "storage_key": preview_key},
+    )
+    return {
+        "status": STATUS_OFFER_PREP,
+        "offer_status": "PREVIEW",
+        "joining_date": jd,
+        "storage_key": preview_key,
+        "filename": preview_fname,
+    }
+
+
+def issue_offer_letter(
+    s: Session,
+    ctx: AppContext,
+    app: Application,
+    *,
+    joining_date: str = "",
+    require_preview: bool = True,
+    actor: str = "recruiter",
+) -> dict[str, Any]:
+    """Generate and email a personalized Offer Letter PDF after document approval, Joining Date selection, and preview."""
     from app.agents.onboarding_workflow import (
         _append_history,
         _base_vars,
@@ -380,12 +516,22 @@ def issue_offer_letter(
             _save_workflow_state(s, app, wf)
         return {"status": "Awaiting Policy Acceptance", "awaiting_policy": True, "outbox_id": None}
 
+    selected_jd = _validate_joining_date(joining_date or _clean(wf.get("offer_joining_date")))
+    if require_preview:
+        if not wf.get("offer_previewed") or _clean(wf.get("offer_preview_joining_date")) != selected_jd:
+            raise ValueError("Please preview the Offer Letter for the selected Joining Date before sending.")
+
+    onb_details = dict(wf.get("onboarding_details") or {})
+    onb_details["joining_date"] = selected_jd
+    wf["onboarding_details"] = onb_details
+    wf["offer_joining_date"] = selected_jd
+
     prev = list(
         s.scalars(select(CandidateOfferLetter).where(CandidateOfferLetter.application_id == app.id)).all()
     )
     next_version = max((r.offer_version for r in prev), default=0) + 1
     offer_id = new_id("OFR")
-    details = resolve_offer_details(s, ctx, app)
+    details = resolve_offer_details(s, ctx, app, joining_date_override=selected_jd)
     pdf_bytes = generate_offer_letter_pdf(application_id=app.id, offer_id=offer_id, details=details)
 
     safe_cand = _SAFE_NAME_RE.sub("_", details["candidate_name"]).strip("_") or "Candidate"

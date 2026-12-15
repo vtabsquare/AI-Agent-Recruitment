@@ -3658,19 +3658,70 @@ def create_app(
 
     @app.get("/dashboard/{app_id}/offer-letter.pdf")
     def dashboard_download_offer_letter_pdf(app_id: str):
-        """Download the active candidate-specific Offer Letter PDF (strictly scoped to app_id)."""
+        """Download/preview the active candidate-specific Offer Letter PDF (strictly scoped to app_id)."""
         from app.agents.offer_letter import get_active_offer_letter
+        from app.agents.onboarding_workflow import get_workflow_state
         with ctx.db.session() as s:
             ofr = get_active_offer_letter(s, app_id)
-            if not ofr or ofr.application_id != app_id or not ofr.storage_key:
-                raise HTTPException(status_code=404, detail="No offer letter generated for this candidate yet")
-            pdf_bytes = ctx.storage.get(ofr.storage_key)
-            fname = ofr.filename or f"Offer_Letter_{app_id}_v{ofr.offer_version}.pdf"
+            if ofr and ofr.application_id == app_id and ofr.storage_key:
+                pdf_bytes = ctx.storage.get(ofr.storage_key)
+                fname = ofr.filename or f"Offer_Letter_{app_id}_v{ofr.offer_version}.pdf"
+            else:
+                app_obj = s.get(Application, app_id)
+                wf = get_workflow_state(app_obj) if app_obj else {}
+                prev_key = str(wf.get("offer_preview_storage_key") or "")
+                if not prev_key:
+                    raise HTTPException(status_code=404, detail="No offer letter generated for this candidate yet")
+                pdf_bytes = ctx.storage.get(prev_key)
+                fname = str(wf.get("offer_preview_filename") or f"Offer_Letter_Preview_{app_id}.pdf")
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
             headers={"Content-Disposition": f'inline; filename="{fname}"'},
         )
+
+    @app.post("/dashboard/{app_id}/offer-letter/preview")
+    def dashboard_preview_offer_letter(request: Request, app_id: str, joining_date: str = Form("")):
+        """Generate a personalized Offer Letter PDF preview using only the recruiter's selected Joining Date."""
+        from app.agents.offer_letter import preview_offer_letter
+        err: str | None = None
+        with ctx.db.session() as s:
+            app_obj = s.get(Application, app_id)
+            if not app_obj:
+                err = "Application not found."
+            else:
+                try:
+                    preview_offer_letter(s, ctx, app_obj, joining_date=joining_date, actor="recruiter")
+                except ValueError as e:
+                    err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
+        return _action_done(app_id, f"Offer Letter preview generated for Joining Date {joining_date}.")
+
+    @app.post("/dashboard/{app_id}/offer-letter/send")
+    def dashboard_send_offer_letter(request: Request, app_id: str, background_tasks: BackgroundTasks, joining_date: str = Form("")):
+        """Send the previewed personalized Offer Letter PDF to the candidate's registered email."""
+        from app.agents.offer_letter import issue_offer_letter
+        from app.agents.onboarding_workflow import _dispatch_best_effort
+        err: str | None = None
+        outbox_id: str | None = None
+        with ctx.db.session() as s:
+            app_obj = s.get(Application, app_id)
+            if not app_obj:
+                err = "Application not found."
+            else:
+                try:
+                    res = issue_offer_letter(
+                        s, ctx, app_obj, joining_date=joining_date, require_preview=True, actor="recruiter"
+                    )
+                    outbox_id = res.get("outbox_id")
+                except ValueError as e:
+                    err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
+        if outbox_id:
+            background_tasks.add_task(_dispatch_best_effort, ctx, outbox_id)
+        return _action_done(app_id, "Offer Letter sent to the candidate's registered email.")
 
     @app.post("/dashboard/{app_id}/onboarding/policy")
     def dashboard_record_policy_decision(request: Request, app_id: str, background_tasks: BackgroundTasks,

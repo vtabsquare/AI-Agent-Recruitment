@@ -152,13 +152,16 @@ def test_full_approval_document_verification_and_onboarding_workflow(h):
     )
     c.post(f"/candidate/documents/{app.id}/submit?token={tok}", follow_redirects=False)
 
-    # 5. Recruiter approves all 3 documents individually -> automatically issues personalized Offer Letter
+    # 5. Recruiter approves all 3 documents individually -> opens Offer Letter Preparation -> Preview -> Send
     for dk in ("aadhaar_card", "marksheet_10_12", "degree_certificate"):
         assert c.post(
             f"/dashboard/{app.id}/onboarding/verify-documents",
             data={"action": f"APPROVE_ONE:{dk}", "note": "Verified"},
             follow_redirects=False,
         ).status_code == 303
+    assert c.post(f"/dashboard/{app.id}/offer-letter/preview", data={"joining_date": "2027-01-15"}, follow_redirects=False).status_code == 303
+    assert c.post(f"/dashboard/{app.id}/offer-letter/send", data={"joining_date": "2027-01-15"}, follow_redirects=False).status_code == 303
+    h.run()
     ofr_mails = h.outbox("candidate_offer_letter")
     assert len(ofr_mails) == 1 and ofr_mails[0].status == "SENT"
 

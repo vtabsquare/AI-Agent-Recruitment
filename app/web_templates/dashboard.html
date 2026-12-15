@@ -785,26 +785,51 @@
                 </div>
               {% endif %}
               {% set ofr = detail.onboarding.offer %}
-              {% if ofr and ofr.exists %}
-                <div style="background:{{ '#f0fdf4' if ofr.status == 'ACCEPTED' else ('#fef2f2' if ofr.status == 'REJECTED' else '#eff6ff') }}; border:1px solid {{ '#86efac' if ofr.status == 'ACCEPTED' else ('#fecaca' if ofr.status == 'REJECTED' else '#bfdbfe') }}; border-radius:8px; padding:10px 14px; margin-top:10px; font-size:0.86rem;">
+              {% if ofr and (ofr.exists or ofr.preparation) %}
+                <div style="background:{{ '#f0fdf4' if ofr.status == 'ACCEPTED' else ('#fef2f2' if ofr.status == 'REJECTED' else '#eff6ff') }}; border:1px solid {{ '#86efac' if ofr.status == 'ACCEPTED' else ('#fecaca' if ofr.status == 'REJECTED' else '#bfdbfe') }}; border-radius:8px; padding:12px 14px; margin-top:10px; font-size:0.86rem;">
                   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                     <div>
-                      <strong>Offer Letter ({{ ofr.offer_id }} v{{ ofr.version }}):</strong>
+                      <strong>Offer Letter Release{% if ofr.exists %} ({{ ofr.offer_id }} v{{ ofr.version }}){% endif %}:</strong>
                       {% if ofr.status == 'ACCEPTED' %}
                         <span class="badge badge-ok">Offer Accepted</span>
-                        <span class="muted">{{ ofr.decided_at }}</span>
+                        <span class="muted">Joining: {{ ofr.joining_date }} &middot; {{ ofr.decided_at }}</span>
                       {% elif ofr.status == 'REJECTED' %}
                         <span class="badge badge-bad">Offer Rejected</span>
                         <span class="muted">{{ ofr.decided_at }}</span>
                       {% elif ofr.status == 'EXPIRED' %}
                         <span class="badge badge-bad">Offer Expired</span>
-                      {% else %}
+                      {% elif ofr.exists %}
                         <span class="badge badge-warn">Offer Sent - Awaiting Candidate Decision</span>
-                        <span class="muted">Issued {{ ofr.issued_at }} &middot; Expires {{ ofr.expires_at }}</span>
+                        <span class="muted">Joining: {{ ofr.joining_date }} &middot; Issued {{ ofr.issued_at }} &middot; Expires {{ ofr.expires_at }}</span>
+                      {% elif ofr.previewed %}
+                        <span class="badge badge-ok">Preview Ready</span>
+                        <span class="muted">Joining Date: {{ ofr.preview_joining_date }} &middot; Confirm preview below and click Send Offer Letter</span>
+                      {% else %}
+                        <span class="badge badge-warn">Offer Letter Preparation</span>
+                        <span class="muted">Select Joining Date to auto-populate and preview the Offer Letter</span>
                       {% endif %}
                     </div>
-                    <a href="/dashboard/{{ detail.app.id }}/offer-letter.pdf" target="_blank" class="btn btn-sm" style="background:#0b2e6b; color:#fff; text-decoration:none;">Download Offer Letter PDF</a>
+                    {% if ofr.exists or ofr.previewed %}
+                      <a href="/dashboard/{{ detail.app.id }}/offer-letter.pdf" target="_blank" class="btn btn-sm" style="background:#0b2e6b; color:#fff; text-decoration:none;">{{ 'Download Offer Letter PDF' if ofr.exists else 'Open Preview PDF' }}</a>
+                    {% endif %}
                   </div>
+                  {% if ofr.preparation and not ofr.exists %}
+                    <form method="post" style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-top:10px;">
+                      <label style="display:flex; flex-direction:column; gap:4px; font-weight:600; font-size:0.82rem;">
+                        Joining Date *
+                        <input type="date" name="joining_date" value="{{ ofr.joining_date or detail.onboarding.form.joining_date }}" required style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+                      </label>
+                      <button type="submit" formaction="/dashboard/{{ detail.app.id }}/offer-letter/preview" class="btn btn-sm" style="background:#1d4ed8; color:#fff;">Preview Offer Letter</button>
+                      {% if ofr.previewed %}
+                        <button type="submit" formaction="/dashboard/{{ detail.app.id }}/offer-letter/send" class="btn btn-sm" style="background:#16a34a; color:#fff;">Send Offer Letter</button>
+                      {% else %}
+                        <button type="button" disabled title="Click Preview Offer Letter first" class="btn btn-sm" style="background:#94a3b8; color:#fff; cursor:not-allowed;">Send Offer Letter</button>
+                      {% endif %}
+                    </form>
+                    {% if ofr.previewed %}
+                      <iframe src="/dashboard/{{ detail.app.id }}/offer-letter.pdf" title="Offer Letter Preview" style="width:100%; height:440px; border:1px solid #cbd5e1; border-radius:6px; margin-top:10px; background:#fff;"></iframe>
+                    {% endif %}
+                  {% endif %}
                 </div>
               {% endif %}
               <!-- Step 4-6: Document Verification -->

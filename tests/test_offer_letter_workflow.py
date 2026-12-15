@@ -65,6 +65,37 @@ def _advance_to_verified_docs(h, c):
         follow_redirects=False,
     ).status_code == 303
     h.run()
+
+    # After document approval: Offer Letter Preparation opens, offer email NOT sent yet
+    assert not h.outbox("candidate_offer_letter")
+    dash_prep = c.get(f"/dashboard/{app.id}").text
+    assert "Offer Letter Preparation" in dash_prep and 'name="joining_date"' in dash_prep
+
+    # Sending before previewing is blocked
+    assert c.post(
+        f"/dashboard/{app.id}/offer-letter/send",
+        data={"joining_date": "2027-02-01"},
+        follow_redirects=False,
+    ).status_code == 400
+
+    # Recruiter selects Joining Date and clicks Preview Offer Letter
+    assert c.post(
+        f"/dashboard/{app.id}/offer-letter/preview",
+        data={"joining_date": "2027-02-01"},
+        follow_redirects=False,
+    ).status_code == 303
+    prev_pdf = c.get(f"/dashboard/{app.id}/offer-letter.pdf")
+    assert prev_pdf.status_code == 200
+    prev_txt = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(prev_pdf.content)).pages)
+    assert "2027-02-01" in prev_txt and "Priya Raman" in prev_txt
+
+    # Recruiter confirms preview and clicks Send Offer Letter
+    assert c.post(
+        f"/dashboard/{app.id}/offer-letter/send",
+        data={"joining_date": "2027-02-01"},
+        follow_redirects=False,
+    ).status_code == 303
+    h.run()
     return app
 
 
@@ -120,6 +151,7 @@ def test_offer_letter_accept_triggers_onboarding_and_prevents_duplicates(h):
 
     onb_mails = h.outbox("candidate_officially_onboarded")
     assert len(onb_mails) == 1 and onb_mails[0].status == "SENT"
+    assert "2027-02-01" in onb_mails[0].body_text  # exact same selected Joining Date
     assert len(onb_mails[0].attachment_paths) >= 1  # policy + offer documents attached
     assert len(h.outbox("recruiter_status_notification")) == 1
 
