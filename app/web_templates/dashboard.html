@@ -810,7 +810,14 @@
                       {% endif %}
                     </div>
                     {% if ofr.exists or ofr.previewed %}
-                      <a href="/dashboard/{{ detail.app.id }}/offer-letter.pdf" target="_blank" class="btn btn-sm" style="background:#0b2e6b; color:#fff; text-decoration:none;">{{ 'Download Offer Letter PDF' if ofr.exists else 'Open Preview PDF' }}</a>
+                      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <a href="/dashboard/{{ detail.app.id }}/offer-letter.pdf" target="_blank" class="btn btn-sm" style="background:#0b2e6b; color:#fff; text-decoration:none;">{{ 'Download Offer Letter PDF' if ofr.exists else 'Open Preview PDF' }}</a>
+                        {% if ofr.exists and ofr.status == 'SENT' %}
+                          <form method="post" action="/dashboard/{{ detail.app.id }}/offer-letter/resend" style="margin:0;">
+                            <button type="submit" class="btn btn-sm" style="background:#d97706; color:#fff;">Resend Offer Letter</button>
+                          </form>
+                        {% endif %}
+                      </div>
                     {% endif %}
                   </div>
                   {% if ofr.preparation and not ofr.exists %}

@@ -333,6 +333,63 @@ def get_offer_letter_attachment(ctx: AppContext, s: Session, app_id: str) -> lis
     }]
 
 
+def resend_offer_letter(
+    s: Session,
+    ctx: AppContext,
+    app: Application,
+    *,
+    actor: str = "recruiter",
+) -> dict[str, Any]:
+    """Re-send the active SENT Offer Letter email to the candidate's registered email."""
+    from app.agents.onboarding_workflow import _base_vars
+
+    offer = get_active_offer_letter(s, app.id)
+    if offer is None or offer.status != "SENT":
+        raise ValueError("No active sent Offer Letter found to resend.")
+    details = dict(offer.details_json or {})
+    to_addr = (app.reply_to_addr or details.get("candidate_email") or "").strip().lower()
+    if not to_addr:
+        raise ValueError("Candidate email address is missing.")
+
+    base = (ctx.settings.app_base_url or "http://127.0.0.1:8000").rstrip("/")
+    accept_tok = sign_offer_decision_token(ctx, app.id, offer.id, OFFER_ACCEPT)
+    reject_tok = sign_offer_decision_token(ctx, app.id, offer.id, OFFER_REJECT)
+    vars_ = _base_vars(s, ctx, app)
+    vars_.update({
+        "offer_id": offer.id,
+        "job_title": details.get("designation") or vars_["job_title"],
+        "employment_type": details.get("employment_type") or "Full-Time",
+        "joining_date": details.get("joining_date") or "",
+        "work_location": details.get("work_location") or "Remote",
+        "reporting_manager": details.get("reporting_manager") or "HR / Reporting Manager",
+        "compensation_summary": details.get("compensation_summary") or "",
+        "hr_contact_email": details.get("hr_contact_email") or vars_["hr_contact_email"],
+        "expires_at": offer.expires_at.strftime("%Y-%m-%d %H:%M UTC") if offer.expires_at else "",
+        "offer_accept_url": f"{base}/candidate/offer/respond?token={accept_tok}",
+        "offer_reject_url": f"{base}/candidate/offer/respond?token={reject_tok}",
+    })
+    outbox_row = enqueue_email(
+        s,
+        ctx,
+        template_key="candidate_offer_letter",
+        to_addr=to_addr,
+        variables=vars_,
+        attachments=[{
+            "path": offer.storage_key,
+            "storage_key": offer.storage_key,
+            "filename": offer.filename or f"Offer_Letter_{app.id}.pdf",
+            "mime": "application/pdf",
+            "application_id": app.id,
+            "offer_id": offer.id,
+        }],
+        idempotency_key=f"cand-offer-resend:{app.id}:{offer.id}:{int(time.time())}",
+        category="CANDIDATE_ONBOARDING",
+        application=app,
+    )
+    audit(s, "offer_letter", "OFFER_LETTER_RESENT", application_id=app.id, detail={"offer_id": offer.id, "actor": actor})
+    return {"offer_id": offer.id, "outbox_id": outbox_row.id if outbox_row else None}
+
+
 def _validate_joining_date(joining_date: str) -> str:
     jd = _clean(joining_date)
     if not jd or not _JOINING_DATE_RE.fullmatch(jd):
