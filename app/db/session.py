@@ -31,7 +31,16 @@ class Database:
         else:
             if url.startswith("postgresql://"):
                 url = "postgresql+psycopg://" + url[len("postgresql://"):]
-            self.engine = create_engine(url, future=True, pool_pre_ping=True)
+            self.engine = create_engine(
+                url,
+                future=True,
+                pool_pre_ping=True,
+                pool_size=10,
+                max_overflow=20,
+                pool_recycle=300,
+                pool_timeout=15,
+                connect_args={"connect_timeout": 10},
+            )
         self.SessionLocal = sessionmaker(bind=self.engine, expire_on_commit=False, future=True)
 
     @contextmanager

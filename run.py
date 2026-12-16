@@ -347,6 +347,8 @@ def main() -> None:
             port=args.port,
             log_level="warning",
             access_log=False,
+            timeout_keep_alive=65,
+            timeout_graceful_shutdown=15,
         )
         return
     if args.once:
