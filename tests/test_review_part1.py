@@ -191,7 +191,7 @@ def test_email_reply_yes_auto_confirms_and_email_decline_keeps_loop_open(h):
     assert h.outbox("sched_candidate_confirmation_live", to="mail.yes@example.org")
 
     b = _apply(h, "mail.no@example.org", "Mail No")
-    assert _send(client, _admin_token(h, b.id), _weekday(5)).status_code == 200
+    assert _send(client, _admin_token(h, b.id), _weekday(7)).status_code == 200
     h.reply_to_last("sched_candidate_offer", to="mail.no@example.org", body="DECLINE - none of these times work")
     h.run()
     reqs = _reqs(h, b.id)

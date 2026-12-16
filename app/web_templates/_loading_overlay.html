@@ -126,7 +126,7 @@
     if (/evaluation/.test(a) || /evaluate|report/.test(combined)) return "Evaluating Interview & Generating Report...";
     if (/send-slots|resend/.test(a)) return "Processing Your Request...";
     if (/scheduling|\/interview\/launch|select-set/.test(a) || /schedule|slot|book/.test(combined)) return "Scheduling Interview...";
-    if (/dashboard/.test(a)) return "Loading Dashboard...";
+    if (a.indexOf("dashboard") !== -1) return "Loading Dashboard...";
     if (/approve|verify/.test(combined)) return "Saving Verification Decision...";
     return "Processing Your Request...";
   }
