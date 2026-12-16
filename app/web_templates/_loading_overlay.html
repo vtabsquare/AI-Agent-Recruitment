@@ -38,15 +38,18 @@
   var safetyTimer = null;
   var activeTokens = new Set();
   var nextTokenId = 1;
-  var SAFETY_TIMEOUT_MS = 15000;
+  var SAFETY_TIMEOUT_MS = 120000;
 
-  function renderState(text) {
+  function renderState(text, opts) {
     if (activeTokens.size > 0) {
       if (text) msgEl.textContent = text;
       overlay.classList.add("vl-show");
       overlay.setAttribute("aria-hidden", "false");
       clearTimeout(safetyTimer);
-      safetyTimer = setTimeout(forceHide, SAFETY_TIMEOUT_MS);
+      var timeoutMs = (opts && opts.timeoutMs !== undefined) ? opts.timeoutMs : SAFETY_TIMEOUT_MS;
+      if (timeoutMs > 0) {
+        safetyTimer = setTimeout(forceHide, timeoutMs);
+      }
     } else {
       clearTimeout(safetyTimer);
       overlay.classList.remove("vl-show");
@@ -54,10 +57,10 @@
     }
   }
 
-  function acquire(text) {
+  function acquire(text, opts) {
     var token = nextTokenId++;
     activeTokens.add(token);
-    renderState(text || "Processing Your Request...");
+    renderState(text || "Processing Your Request...", opts);
     return token;
   }
 
@@ -150,7 +153,8 @@
     if (form.dataset.vlBusy === "1") { e.preventDefault(); return; }  // duplicate click while processing
     if (e.defaultPrevented) return;
     form.dataset.vlBusy = "1";
-    acquire(inferMessage(form, e.submitter));
+    // Keep the loader visible for the full duration of a server-bound form POST until the response page loads.
+    acquire(inferMessage(form, e.submitter), { timeoutMs: 0 });
     // Disable after the browser has captured the form data, so the clicked button's name/value is still sent.
     setTimeout(function () { setBusy(form, true); }, 0);
   });
