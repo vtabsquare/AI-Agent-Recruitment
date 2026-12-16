@@ -35,16 +35,57 @@
   var msgEl = document.getElementById("vtabLoadingMsg");
   var banner = document.getElementById("vtabBanner");
   var bannerTimer = null;
+  var safetyTimer = null;
+  var activeTokens = new Set();
+  var nextTokenId = 1;
+  var SAFETY_TIMEOUT_MS = 30000;
+
+  function renderState(text) {
+    if (activeTokens.size > 0) {
+      if (text) msgEl.textContent = text;
+      overlay.classList.add("vl-show");
+      overlay.setAttribute("aria-hidden", "false");
+      clearTimeout(safetyTimer);
+      safetyTimer = setTimeout(forceHide, SAFETY_TIMEOUT_MS);
+    } else {
+      clearTimeout(safetyTimer);
+      overlay.classList.remove("vl-show");
+      overlay.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  function acquire(text) {
+    var token = nextTokenId++;
+    activeTokens.add(token);
+    renderState(text || "Processing Your Request...");
+    return token;
+  }
+
+  function release(token) {
+    if (token !== undefined && token !== null) {
+      activeTokens.delete(token);
+    } else if (activeTokens.size > 0) {
+      var first = activeTokens.values().next().value;
+      activeTokens.delete(first);
+    }
+    renderState();
+  }
 
   function show(text) {
-    msgEl.textContent = text || "Processing Your Request...";
-    overlay.classList.add("vl-show");
-    overlay.setAttribute("aria-hidden", "false");
+    return acquire(text);
   }
-  function hide() {
+
+  function hide(token) {
+    release(token);
+  }
+
+  function forceHide() {
+    activeTokens.clear();
+    clearTimeout(safetyTimer);
     overlay.classList.remove("vl-show");
     overlay.setAttribute("aria-hidden", "true");
   }
+
   function showBanner(text, ok) {
     if (!text) return;
     banner.textContent = text;
@@ -52,17 +93,18 @@
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(function () { banner.className = ""; }, ok === false ? 9000 : 5000);
   }
+
   // Wrap an async action (fetch etc.): overlay while it runs, banner when it ends.
   async function run(text, fn, opts) {
     opts = opts || {};
-    show(text);
+    var token = acquire(text);
     try {
       var result = await fn();
-      if (!opts.keepOpen) hide();
+      if (!opts.keepOpen) release(token);
       if (opts.success) showBanner(opts.success, true);
       return result;
     } catch (e) {
-      hide();
+      release(token);
       showBanner((opts.failure ? opts.failure + " " : "") + ((e && e.message) || "Something went wrong. Please try again."), false);
       throw e;
     }
@@ -74,11 +116,18 @@
     if (explicit) return explicit;
     var a = ((submitter && submitter.getAttribute && submitter.getAttribute("formaction")) ||
              form.getAttribute("action") || window.location.pathname || "").toLowerCase();
-    if (/\/candidate\/documents\/[^/]+\/upload/.test(a)) return "Uploading Document...";
+    var btnText = ((submitter && (submitter.textContent || submitter.value)) || "").toLowerCase();
+    var combined = a + " " + btnText;
+    if (/\/candidate\/documents\/[^/]+\/upload/.test(a) || combined.indexOf("upload") !== -1) return "Uploading Document...";
     if (/\/candidate\/documents\/[^/]+\/submit/.test(a)) return "Submitting Documents...";
-    if (/evaluation/.test(a)) return "Evaluating Interview & Generating Report...";
+    if (/apply|application/.test(combined)) return "Submitting Application...";
+    if (/offer/.test(combined) && /preview/.test(combined)) return "Generating Offer Letter...";
+    if (/offer/.test(combined)) return "Processing Offer Letter...";
+    if (/evaluation/.test(a) || /evaluate|report/.test(combined)) return "Evaluating Interview & Generating Report...";
     if (/send-slots|resend/.test(a)) return "Processing Your Request...";
-    if (/scheduling|\/interview\/launch|select-set/.test(a)) return "Processing Schedule...";
+    if (/scheduling|\/interview\/launch|select-set/.test(a) || /schedule|slot|book/.test(combined)) return "Scheduling Interview...";
+    if (/dashboard/.test(a)) return "Loading Dashboard...";
+    if (/approve|verify/.test(combined)) return "Saving Verification Decision...";
     return "Processing Your Request...";
   }
 
@@ -95,24 +144,51 @@
   document.addEventListener("submit", function (e) {
     var form = e.target;
     if (!form || form.tagName !== "FORM") return;
-    if ((form.getAttribute("method") || "get").toLowerCase() !== "post") return;
+    var method = (form.getAttribute("method") || "get").toLowerCase();
+    if (method !== "post" && !form.hasAttribute("data-show-loading")) return;
     if (form.hasAttribute("data-no-loading")) return;
     if (form.dataset.vlBusy === "1") { e.preventDefault(); return; }  // duplicate click while processing
     if (e.defaultPrevented) return;
     form.dataset.vlBusy = "1";
-    show(inferMessage(form, e.submitter));
+    acquire(inferMessage(form, e.submitter));
     // Disable after the browser has captured the form data, so the clicked button's name/value is still sent.
     setTimeout(function () { setBusy(form, true); }, 0);
   });
 
+  // Page navigation loader for internal links.
+  document.addEventListener("click", function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!link) return;
+    if (link.hasAttribute("data-no-loading") || link.hasAttribute("download")) return;
+    var target = (link.getAttribute("target") || "").toLowerCase();
+    if (target && target !== "_self") return;
+    var href = (link.getAttribute("href") || "").trim();
+    if (!href || href.charAt(0) === "#" || href.indexOf("javascript:") === 0 || href.indexOf("mailto:") === 0 || href.indexOf("tel:") === 0) return;
+    var text = (link.textContent || "").toLowerCase();
+    var msg = "Loading Page...";
+    if (href.indexOf("/dashboard") !== -1 || text.indexOf("dashboard") !== -1) msg = "Loading Dashboard...";
+    else if (href.indexOf("/scheduling") !== -1) msg = "Scheduling Interview...";
+    else if (href.indexOf("/interview") !== -1) msg = "Loading Interview...";
+    else if (href.indexOf("/documents") !== -1) msg = "Loading Documents...";
+    acquire(msg);
+  });
+
   // Back/forward cache: never restore a page stuck behind the overlay with disabled buttons.
-  window.addEventListener("pageshow", function (ev) {
-    if (!ev.persisted) return;
-    hide();
+  window.addEventListener("pageshow", function () {
+    forceHide();
     var forms = document.querySelectorAll('form[data-vl-busy="1"]');
     for (var i = 0; i < forms.length; i++) { forms[i].dataset.vlBusy = ""; setBusy(forms[i], false); }
   });
 
-  window.VtabLoading = { show: show, hide: hide, banner: showBanner, run: run };
+  window.VtabLoading = {
+    show: show,
+    hide: hide,
+    acquire: acquire,
+    release: release,
+    forceHide: forceHide,
+    banner: showBanner,
+    run: run
+  };
 })();
 </script>
