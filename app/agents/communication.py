@@ -167,29 +167,20 @@ def _get_or_create_thread(s: Session, application: Application, role_scope: str,
         EmailThread.recipient_email == to_addr,
     ))
     if eth is not None:
-        if role_scope == "CANDIDATE":
+        if role_scope == "CANDIDATE" and eth.provider_thread_id:
+            # Only chain inbound replies that belong to our already-established candidate outbound thread;
+            # never attach to the candidate's initial application email thread in the recruiter's Inbox.
             inbound = s.scalar(
-                select(EmailMessage).where(EmailMessage.application_id == application.id, EmailMessage.direction == "IN")
-                .order_by(EmailMessage.received_at.desc(), EmailMessage.id.desc())
+                select(EmailMessage).where(
+                    EmailMessage.application_id == application.id,
+                    EmailMessage.direction == "IN",
+                    EmailMessage.thread_id == eth.provider_thread_id,
+                ).order_by(EmailMessage.received_at.desc(), EmailMessage.id.desc())
             )
-            if inbound is not None:
-                if not eth.provider_thread_id and inbound.thread_id:
-                    eth.provider_thread_id = inbound.thread_id
-                if inbound.rfc822_message_id and inbound.rfc822_message_id not in (eth.references or ""):
-                    eth.last_message_id = inbound.rfc822_message_id
-                    eth.references = _append_ref(eth.references, inbound.rfc822_message_id, root=eth.root_message_id)
+            if inbound is not None and inbound.rfc822_message_id and inbound.rfc822_message_id not in (eth.references or ""):
+                eth.last_message_id = inbound.rfc822_message_id
+                eth.references = _append_ref(eth.references, inbound.rfc822_message_id, root=eth.root_message_id)
         return eth
-    provider_thread_id, root_id, last_id, refs = None, "", "", ""
-    if role_scope == "CANDIDATE":
-        inbound = s.scalar(
-            select(EmailMessage).where(EmailMessage.application_id == application.id, EmailMessage.direction == "IN")
-            .order_by(EmailMessage.received_at.desc(), EmailMessage.id.desc())
-        )
-        if inbound is not None:
-            provider_thread_id = inbound.thread_id
-            root_id = inbound.rfc822_message_id or ""
-            last_id = inbound.rfc822_message_id or ""
-            refs = _append_ref(inbound.references, inbound.rfc822_message_id)
     eth = EmailThread(
         id=new_id("ETH"),
         application_id=application.id,
@@ -198,10 +189,10 @@ def _get_or_create_thread(s: Session, application: Application, role_scope: str,
         role_scope=role_scope,
         recipient_email=to_addr,
         subject=_canonical_thread_subject(s, application),
-        provider_thread_id=provider_thread_id,
-        root_message_id=root_id,
-        last_message_id=last_id,
-        references=refs,
+        provider_thread_id=None,
+        root_message_id="",
+        last_message_id="",
+        references="",
     )
     s.add(eth)
     s.flush()

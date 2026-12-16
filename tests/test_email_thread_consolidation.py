@@ -124,3 +124,50 @@ def test_candidate_wise_email_threads_for_candidate_and_recruiter(make_harness):
         # Separate threads across different candidates and between candidate vs recruiter
         assert len({k_cand[0].email_thread_id, k_rec[0].email_thread_id, m_cand[0].email_thread_id, m_rec[0].email_thread_id}) == 4
         assert len({k_cand[0].thread_id, k_rec[0].thread_id, m_cand[0].thread_id, m_rec[0].thread_id}) == 4
+
+
+def test_candidate_outbound_thread_does_not_attach_to_recruiter_inbox_thread(make_harness):
+    """Candidate emails (Application Received, Shortlisted, etc.) must go only to the candidate
+    and must NOT attach to the initial inbound application email thread in the recruiter's Inbox.
+    """
+    from app.db.models import EmailMessage
+
+    h = make_harness(
+        recruitment_mailbox="vitabsquare@gmail.com",
+        approver_allowlist=[ADMIN],
+        scheduling_admin_allowlist=[ADMIN],
+        scheduling_enabled=True,
+        scheduling_recruiter_confirmation=True,
+        meeting_provider="jitsi",
+    )
+    app_id = _run_candidate_lifecycle(
+        h, sender="vtabmigrationtool123@gmail.com", name="Vtab Dev", role="Data Analyst", slot_key="MORNING"
+    )
+    with h.ctx.db.session() as s:
+        inbound = s.scalar(
+            select(EmailMessage).where(EmailMessage.application_id == app_id, EmailMessage.direction == "IN")
+            .order_by(EmailMessage.received_at.asc(), EmailMessage.id.asc())
+        )
+        assert inbound is not None
+        cand_out = s.scalars(
+            select(EmailOutbox).where(
+                EmailOutbox.application_id == app_id,
+                EmailOutbox.to_addr == "vtabmigrationtool123@gmail.com",
+            ).order_by(EmailOutbox.created_at.asc(), EmailOutbox.id.asc())
+        ).all()
+        assert len(cand_out) >= 2
+        # Candidate-facing emails (acknowledgement, shortlist, etc.) never target the recruiter mailbox
+        recruiter_cand_mails = s.scalars(
+            select(EmailOutbox).where(
+                EmailOutbox.application_id == app_id,
+                EmailOutbox.to_addr == "vitabsquare@gmail.com",
+                EmailOutbox.template_key.in_(["acknowledgement", "shortlist", "sched_candidate_offer"]),
+            )
+        ).all()
+        assert recruiter_cand_mails == []
+        # First candidate email starts a clean outbound thread (no In-Reply-To/References to the inbound Inbox email)
+        first = cand_out[0]
+        assert not first.in_reply_to
+        assert inbound.rfc822_message_id not in (first.references or "")
+        if inbound.thread_id:
+            assert first.thread_id != inbound.thread_id
