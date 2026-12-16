@@ -295,6 +295,19 @@ def _m0016_candidate_offer_letters(engine: Engine) -> None:
     models.Base.metadata.create_all(engine, tables=[models.Base.metadata.tables["candidate_offer_letters"]])
 
 
+def _m0017_performance_indexes(engine: Engine) -> None:
+    """Add composite indexes on hot outbox, application, and scheduling reminder queries."""
+    stmts = (
+        "CREATE INDEX IF NOT EXISTS idx_email_outbox_status_next_attempt ON email_outbox (status, next_attempt_at)",
+        "CREATE INDEX IF NOT EXISTS idx_email_outbox_app_tpl ON email_outbox (application_id, template_key)",
+        "CREATE INDEX IF NOT EXISTS idx_applications_created_at ON applications (created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_sched_rem_status_due ON scheduling_reminders (status, due_at)",
+    )
+    with engine.begin() as conn:
+        for stmt in stmts:
+            conn.execute(text(stmt))
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0001", "Phase 1 initial schema (16 tables + constraints)", _m0001_initial),
     ("0002", "Add body_html column to email_outbox", _m0002_outbox_html),
@@ -314,6 +327,7 @@ MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0014", "Five interview question sections (wider question_category)", _m0014_question_category_width),
     ("0015", "Dynamic candidate-specific policy agreements (versioned)", _m0015_candidate_policy_agreements),
     ("0016", "Automated offer letter generation and decision tracking", _m0016_candidate_offer_letters),
+    ("0017", "Performance indexes on outbox, applications, and scheduling reminders", _m0017_performance_indexes),
 ]
 
 

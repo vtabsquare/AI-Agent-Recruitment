@@ -576,7 +576,7 @@ def create_app(
         stop_event = threading.Event()
         sync_thread: threading.Thread | None = None
         if enable_background_sync:
-            interval = max(1.0, min(2.0, float(ctx.settings.gmail_poll_interval_seconds)))
+            interval = max(2.0, float(ctx.settings.gmail_poll_interval_seconds))
             start_cross_process_tailer(ctx.settings.log_file, stop_event)
 
             def _sync_loop() -> None:
