@@ -104,7 +104,7 @@ class GeminiLLM(LLMClient):
                     "404", "not_found", "not found", "no longer available",
                 ))
                 if transient and idx < len(candidates) - 1:
-                    log.warning("Gemini model %s unavailable (%s); falling back to %s", m, str(e)[:120], candidates[idx + 1])
+                    log.info("Gemini model %s unavailable (%s); falling back to %s", m, str(e)[:120], candidates[idx + 1])
                     continue
                 raise
         assert last_exc is not None
