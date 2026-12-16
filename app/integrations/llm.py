@@ -54,8 +54,16 @@ class GeminiLLM(LLMClient):
 
     def __init__(self, settings: Settings):
         from google import genai
-        self.client = genai.Client(api_key=settings.gemini_api_key)
+        from google.genai import types
+        self.client = genai.Client(
+            api_key=settings.gemini_api_key,
+            http_options=types.HttpOptions(
+                timeout=25_000,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
         self.model = settings.gemini_model
+        self._quota_cooldown_until: float = 0.0
 
     _FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash")
 
@@ -112,6 +120,9 @@ class GeminiLLM(LLMClient):
 
     def generate_structured(self, prompt_name: str, untrusted_content: str, schema: type[T], *,
                             model: str | None = None, max_attempts: int = 2) -> T | None:
+        if time.monotonic() < getattr(self, "_quota_cooldown_until", 0.0):
+            self.last_error = "quota_exhausted"
+            return None
         version, system = load_prompt(prompt_name)
         wrapped = (
             "<<<UNTRUSTED_INPUT_START>>>\n" + untrusted_content[:60000] + "\n<<<UNTRUSTED_INPUT_END>>>"
@@ -132,13 +143,20 @@ class GeminiLLM(LLMClient):
                             str(e)[:200])
             except Exception as e:  # network/quota/etc - never fatal
                 msg = str(e)
-                if "failed_precondition" in msg.lower() or "user location is not supported" in msg.lower():
+                msg_l = msg.lower()
+                if "failed_precondition" in msg_l or "user location is not supported" in msg_l:
                     self.last_error = "geo_blocked"
                     log.warning("Gemini %s blocked in current region (%s); using fallback", prompt_name, msg[:160])
                     return None
+                if "429" in msg_l or "resource_exhausted" in msg_l or "quota" in msg_l:
+                    self.last_error = "quota_exhausted"
+                    self._quota_cooldown_until = time.monotonic() + 60.0
+                    log.warning("Gemini %s quota exhausted (429); using deterministic fallback immediately", prompt_name)
+                    return None
                 self.last_error = "unavailable"
                 log.warning("Gemini %s call failed (attempt %d): %s", prompt_name, attempt, msg[:200])
-                time.sleep(1.5 * attempt)
+                if attempt < max(1, max_attempts):
+                    time.sleep(1.0 * attempt)
         return None
 
     def ocr_pdf(self, data: bytes) -> str | None:
