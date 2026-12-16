@@ -57,7 +57,7 @@ class GeminiLLM(LLMClient):
         self.client = genai.Client(api_key=settings.gemini_api_key)
         self.model = settings.gemini_model
 
-    _FALLBACK_MODELS = ("gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash")
+    _FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash")
 
     def _call_model(self, model_name: str, system: str, content: str, schema: type[BaseModel] | None) -> str:
         from google.genai import types

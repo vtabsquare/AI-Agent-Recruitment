@@ -1002,7 +1002,9 @@ def create_app(
         from sqlalchemy import delete as sql_delete
         from app.db import models as m
 
-        app_obj = s.get(Application, app_id)
+        # Acquire the Application row lock first so lock order matches background workers
+        # (Application -> child tables), preventing AB-BA deadlocks during concurrent processing.
+        app_obj = s.scalar(select(Application).where(Application.id == app_id).with_for_update())
         if not app_obj:
             return None
         cand = s.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
@@ -1129,14 +1131,31 @@ def create_app(
             return RedirectResponse(url="/dashboard?err=No+candidates+selected.", status_code=303)
 
         def _do_bulk() -> int:
-            cnt = 0
-            with ctx.db.session() as s:
-                for aid in dict.fromkeys(app_ids):
-                    if _delete_one_application(s, aid, actor) is not None:
-                        cnt += 1
-            return cnt
+            import time as _time
+            from sqlalchemy.exc import OperationalError
+            last_exc = None
+            for attempt in range(3):
+                try:
+                    cnt = 0
+                    with ctx.db.session() as s:
+                        for aid in dict.fromkeys(app_ids):
+                            if _delete_one_application(s, aid, actor) is not None:
+                                cnt += 1
+                    return cnt
+                except OperationalError as exc:
+                    last_exc = exc
+                    log.warning("Bulk delete retry %d/3 after DB lock/timeout: %s", attempt + 1, exc)
+                    _time.sleep(0.4 * (attempt + 1))
+            raise last_exc
 
-        deleted = await run_in_threadpool(_do_bulk)
+        try:
+            deleted = await run_in_threadpool(_do_bulk)
+        except Exception as exc:
+            log.warning("Bulk delete deferred because record is currently busy: %s", exc)
+            return RedirectResponse(
+                url=f"/dashboard?err={quote_plus('Candidate record is currently being processed by the AI agent. Please try deleting again in a few seconds.')}",
+                status_code=303,
+            )
         return RedirectResponse(
             url=f"/dashboard?msg={quote_plus(f'Deleted {deleted} selected candidate record(s).')}",
             status_code=303,
@@ -1148,7 +1167,9 @@ def create_app(
         app_id: str,
         reviewer: str = Form(""),
     ) -> RedirectResponse:
+        import time as _time
         from urllib.parse import quote_plus
+        from sqlalchemy.exc import OperationalError
         rtok = request.cookies.get("vtab_reviewer_token", "")
         rinfo = verify_review_token(ctx.settings.approval_secret, rtok) if rtok else None
         actor = (rinfo.reviewer if rinfo else reviewer).strip().lower()
@@ -1161,13 +1182,28 @@ def create_app(
                 status_code=303,
             )
 
-        with ctx.db.session() as s:
-            cand_name = _delete_one_application(s, app_id, actor)
-            if cand_name is None:
-                return RedirectResponse(
-                    url=f"/dashboard?err={quote_plus('Candidate application not found.')}",
-                    status_code=303,
-                )
+        cand_name = None
+        last_exc = None
+        for attempt in range(3):
+            try:
+                with ctx.db.session() as s:
+                    cand_name = _delete_one_application(s, app_id, actor)
+                last_exc = None
+                break
+            except OperationalError as exc:
+                last_exc = exc
+                log.warning("Delete %s retry %d/3 after DB lock/timeout: %s", app_id, attempt + 1, exc)
+                _time.sleep(0.4 * (attempt + 1))
+        if last_exc is not None:
+            return RedirectResponse(
+                url=f"/dashboard?err={quote_plus('Candidate record is currently being processed by the AI agent. Please try deleting again in a few seconds.')}",
+                status_code=303,
+            )
+        if cand_name is None:
+            return RedirectResponse(
+                url=f"/dashboard?err={quote_plus('Candidate application not found.')}",
+                status_code=303,
+            )
 
         return RedirectResponse(
             url=f"/dashboard?msg={quote_plus(f'Deleted candidate record {cand_name} ({app_id}). Activity logs preserved.')}",
