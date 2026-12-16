@@ -649,7 +649,6 @@
                 </div>
               </div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                <a class="btn btn-sec btn-sm" href="{{ detail.onboarding.portal_url }}" target="_blank" rel="noopener">Candidate Status Portal</a>
                 {% if detail.onboarding.selected and not detail.onboarding.rejected %}
                   <a class="btn btn-sec btn-sm" href="{{ detail.onboarding.upload_url }}" target="_blank" rel="noopener">Candidate Document Portal</a>
                 {% endif %}
