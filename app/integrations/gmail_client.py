@@ -264,7 +264,24 @@ class GmailProvider(MailProvider):
                 resp = self._call(svc.users().messages().send(userId="me", body=body))
             else:
                 raise
-        return SendResult(provider_message_id=resp["id"], thread_id=resp.get("threadId"))
+        actual_msg_id: str | None = None
+        try:
+            meta = self._call(
+                svc.users().messages().get(
+                    userId="me", id=resp["id"], format="metadata", metadataHeaders=["Message-ID"]
+                )
+            )
+            for h in (meta.get("payload") or {}).get("headers", []):
+                if (h.get("name") or "").lower() == "message-id" and (h.get("value") or "").strip():
+                    actual_msg_id = h["value"].strip()
+                    break
+        except Exception as exc:
+            log.debug("Could not fetch sent Message-ID for %s: %s", resp.get("id"), exc)
+        return SendResult(
+            provider_message_id=resp["id"],
+            thread_id=resp.get("threadId"),
+            rfc822_message_id=actual_msg_id,
+        )
 
     def was_sent(self, rfc822_message_id: str) -> bool:
         svc = self._svc()

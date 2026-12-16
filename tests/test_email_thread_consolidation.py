@@ -171,3 +171,71 @@ def test_candidate_outbound_thread_does_not_attach_to_recruiter_inbox_thread(mak
         assert inbound.rfc822_message_id not in (first.references or "")
         if inbound.thread_id:
             assert first.thread_id != inbound.thread_id
+
+
+def test_gmail_rewritten_message_id_propagates_to_thread_and_pending_siblings(make_harness):
+    """When Gmail assigns its own Message-ID (<...@mail.gmail.com>) on send, subsequent and
+    already-queued emails in the same thread must chain onto Gmail's real Message-ID so
+    candidate and recruiter inboxes group them into one thread.
+    """
+    from app.agents.communication import dispatch_outbox, enqueue_email
+    from app.db.models import EmailThread
+    from app.domain.schemas import SendResult
+
+    h = make_harness(
+        recruitment_mailbox="vitabsquare@gmail.com",
+        approver_allowlist=[ADMIN],
+        scheduling_admin_allowlist=[ADMIN],
+    )
+    resume = simtools.DEMO_RESUME.replace("Priya Raman", "Arjun Rao").replace("priya.raman@example.org", "arjun@example.org")
+    h.apply(resume_text=resume, sender="arjun@example.org", sender_name="Arjun Rao", subject="Apply Data Analyst", body="Resume attached")
+    h.run()
+
+    with h.ctx.db.session() as s:
+        app_obj = s.scalar(select(Application).where(Application.reply_to_addr == "arjun@example.org"))
+        assert app_obj is not None
+        app_id = app_obj.id
+
+        # Queue two emails before dispatching the first, simulating Gmail rewriting Message-ID
+        r1 = enqueue_email(
+            s, h.ctx, template_key="acknowledgement", to_addr="arjun@example.org",
+            variables={}, idempotency_key=f"gw-1:{app_id}", category="CANDIDATE_INFO",
+            application=app_obj, subject_override="Application Received", body_override="We received your application.",
+        )
+        r2 = enqueue_email(
+            s, h.ctx, template_key="shortlist", to_addr="arjun@example.org",
+            variables={}, idempotency_key=f"gw-2:{app_id}", category="CANDIDATE_OUTCOME",
+            application=app_obj, subject_override="Shortlisted", body_override="You have been shortlisted.",
+        )
+        assert r1 is not None and r2 is not None
+        r1_id, r2_id = r1.id, r2.id
+
+    orig_send = h.ctx.mail.send
+    call_num = {"n": 0}
+
+    def fake_gmail_send(msg):
+        res = orig_send(msg)
+        call_num["n"] += 1
+        return SendResult(
+            provider_message_id=res.provider_message_id,
+            thread_id="gmail-thread-arjun-1",
+            rfc822_message_id=f"<CAF_REAL_{call_num['n']}@mail.gmail.com>",
+        )
+
+    h.ctx.mail.send = fake_gmail_send
+    try:
+        sent = dispatch_outbox(h.ctx, limit=10)
+        assert sent >= 2
+    finally:
+        h.ctx.mail.send = orig_send
+
+    with h.ctx.db.session() as s:
+        row1 = s.get(EmailOutbox, r1_id)
+        row2 = s.get(EmailOutbox, r2_id)
+        assert row1.rfc822_message_id == "<CAF_REAL_1@mail.gmail.com>"
+        assert row2.in_reply_to == "<CAF_REAL_1@mail.gmail.com>"
+        assert "<CAF_REAL_1@mail.gmail.com>" in (row2.references or "")
+        assert row1.thread_id
+        assert row2.thread_id == row1.thread_id
+        eth = s.get(EmailThread, row1.email_thread_id)
+        assert eth.last_message_id == "<CAF_REAL_2@mail.gmail.com>"

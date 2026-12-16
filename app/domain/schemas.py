@@ -65,6 +65,7 @@ class OutgoingEmail(BaseModel):
 class SendResult(BaseModel):
     provider_message_id: str
     thread_id: str | None = None
+    rfc822_message_id: str | None = None
 
 
 # ---------------------------------------------------------------- intent

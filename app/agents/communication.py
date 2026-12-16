@@ -713,7 +713,12 @@ def _dispatch_group(ctx: AppContext, oids: list[str]) -> int:
         with ctx.db.session() as s:
             for oid in valid_ids:
                 r = s.get(EmailOutbox, oid)
-                _mark_sent(s, ctx, r, provider_message_id=result.provider_message_id, thread_id=result.thread_id)
+                _mark_sent(
+                    s, ctx, r,
+                    provider_message_id=result.provider_message_id,
+                    thread_id=result.thread_id,
+                    actual_rfc822_message_id=result.rfc822_message_id,
+                )
         return len(valid_ids)
 
 
@@ -838,23 +843,61 @@ def _dispatch_one(ctx: AppContext, oid: str) -> bool:
             return False
         with ctx.db.session() as s:
             r = s.get(EmailOutbox, oid)
-            _mark_sent(s, ctx, r, provider_message_id=result.provider_message_id, thread_id=result.thread_id)
+            _mark_sent(
+                s, ctx, r,
+                provider_message_id=result.provider_message_id,
+                thread_id=result.thread_id,
+                actual_rfc822_message_id=result.rfc822_message_id,
+            )
         return True
 
 
-def _mark_sent(s: Session, ctx: AppContext, r: EmailOutbox, provider_message_id: str, thread_id: str | None) -> None:
+def _mark_sent(
+    s: Session,
+    ctx: AppContext,
+    r: EmailOutbox,
+    provider_message_id: str,
+    thread_id: str | None,
+    actual_rfc822_message_id: str | None = None,
+) -> None:
     if r.status == "SENT":
         return
     r.status = "SENT"
     r.sent_at = utcnow()
     r.provider_message_id = provider_message_id
+    old_mid = r.rfc822_message_id
+    if actual_rfc822_message_id and actual_rfc822_message_id != old_mid:
+        r.rfc822_message_id = actual_rfc822_message_id
     thread = thread_id or r.thread_id
     if thread and not r.thread_id:
         r.thread_id = thread
-    if r.email_thread_id and thread:
+    if r.email_thread_id:
         eth = s.get(EmailThread, r.email_thread_id)
-        if eth and not eth.provider_thread_id:
-            eth.provider_thread_id = thread
+        if eth is not None:
+            if thread and not eth.provider_thread_id:
+                eth.provider_thread_id = thread
+            if actual_rfc822_message_id and actual_rfc822_message_id != old_mid:
+                if eth.root_message_id == old_mid or not eth.root_message_id:
+                    eth.root_message_id = actual_rfc822_message_id
+                if eth.last_message_id == old_mid:
+                    eth.last_message_id = actual_rfc822_message_id
+                if eth.references and old_mid in eth.references:
+                    eth.references = eth.references.replace(old_mid, actual_rfc822_message_id)
+                # Update any still-pending outbox rows in the same thread that queued against old_mid
+                pending_siblings = s.scalars(
+                    select(EmailOutbox).where(
+                        EmailOutbox.email_thread_id == eth.id,
+                        EmailOutbox.status == "PENDING",
+                        EmailOutbox.id != r.id,
+                    )
+                ).all()
+                for sib in pending_siblings:
+                    if thread and not sib.thread_id:
+                        sib.thread_id = thread
+                    if sib.in_reply_to == old_mid:
+                        sib.in_reply_to = actual_rfc822_message_id
+                    if sib.references and old_mid in sib.references:
+                        sib.references = sib.references.replace(old_mid, actual_rfc822_message_id)
     em = EmailMessage(direction="OUT", provider_message_id=f"out:{provider_message_id}:{r.id}",
                       rfc822_message_id=r.rfc822_message_id, thread_id=thread, in_reply_to=r.in_reply_to,
                       references=r.references, from_addr=ctx.settings.mailbox, to_addrs=[r.to_addr],
