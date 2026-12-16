@@ -382,7 +382,7 @@ def resend_offer_letter(
             "application_id": app.id,
             "offer_id": offer.id,
         }],
-        idempotency_key=f"cand-offer-resend:{app.id}:{offer.id}:{int(time.time())}",
+        idempotency_key=f"cand-offer-resend:{app.id}:{offer.id}:{int(time.time() // 60)}",
         category="CANDIDATE_ONBOARDING",
         application=app,
     )

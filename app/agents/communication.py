@@ -226,12 +226,34 @@ _MEETING_TEMPLATES = frozenset({
     "sched_candidate_confirmed",
     "sched_candidate_confirmed_live",
     "sched_candidate_reminder",
+    "sched_candidate_message",
     "sched_interview_reminder",
     "sched_interview_reminder_live",
     "sched_interviewer_confirmation",
     "sched_interviewer_confirmation_live",
     "sched_admin_availability",
+    "sched_admin_confirm",
     "sched_admin_candidate_selected",
+    "sched_admin_notice",
+    "sched_admin_reminder",
+})
+
+_POST_INTERVIEW_STATUSES = frozenset({
+    "Selected",
+    "Policy Accepted",
+    "Not Interested",
+    "Awaiting Policy Acceptance",
+    "Documents Pending",
+    "Documents Submitted",
+    "Offer Letter Preparation",
+    "Offer Sent",
+    "Offer Accepted",
+    "Offer Rejected",
+    "Onboarded",
+    "Joining Instructions Sent",
+    "Joining Confirmed",
+    "Joined",
+    "Rejected",
 })
 
 
@@ -243,6 +265,22 @@ def is_application_onboarded(app: Application | None) -> bool:
     if wf.get("onboarded_at"):
         return True
     return str(wf.get("status") or "") in {"Onboarded", "Joining Instructions Sent", "Joining Confirmed", "Joined"}
+
+
+def is_application_post_interview(app: Application | None) -> bool:
+    """True once an application has moved past interviews into selection, policy, verification, offer, or onboarding."""
+    if app is None:
+        return False
+    if is_application_onboarded(app):
+        return True
+    snap = app.profile_snapshot if isinstance(app.profile_snapshot, dict) else {}
+    wf = snap.get("onboarding_workflow") if isinstance(snap.get("onboarding_workflow"), dict) else {}
+    if any(wf.get(k) for k in (
+        "selected_at", "rejected_at", "offer_id", "offer_sent_at",
+        "offer_accepted_at", "offer_rejected_at", "documents_verified",
+    )):
+        return True
+    return str(wf.get("status") or "") in _POST_INTERVIEW_STATUSES
 
 
 def enqueue_email(
@@ -305,8 +343,8 @@ def enqueue_email(
         or (category == "APPROVAL" and to_addr in st.approver_allowlist)
         or (category == "OPERATOR_ALERT" and to_addr in (st.recovery_recipients or [st.operator_alert_email]))
     )
-    if application is not None and template_key in _MEETING_TEMPLATES and is_application_onboarded(application):
-        log.info("Skipping meeting/scheduling email '%s' for already onboarded application %s", template_key, application.id)
+    if application is not None and template_key in _MEETING_TEMPLATES and is_application_post_interview(application):
+        log.info("Skipping meeting/scheduling email '%s' for post-interview application %s", template_key, application.id)
         return None
     if to_addr == st.mailbox and not (allow_self_scheduling_mail or allow_self_admin_mail):
         log.warning("Refusing to email the recruitment mailbox itself (%s)", template_key)

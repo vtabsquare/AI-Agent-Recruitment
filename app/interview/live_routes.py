@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from typing import Callable
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
@@ -334,7 +334,7 @@ def register_live_interview_routes(
 
     # ------------------------------------------------------------------ candidate commands
     @app.post("/api/interviews/{session_id}/live/answers")
-    async def live_submit_answer(session_id: str, request: Request):
+    async def live_submit_answer(session_id: str, request: Request, background_tasks: BackgroundTasks):
         try:
             _, info = _need(request, session_id, "candidate")
         except _Denied:
@@ -350,12 +350,21 @@ def register_live_interview_routes(
             return resp
         data = json.loads(resp.body)
         if data.get("status") == "SUBMITTED":
-            # second transaction: AI semantic evaluation (answer is already persisted + pushed to recruiters)
-            ev = await _call(session_id, lambda s, sess, svc: svc.evaluate_answer(s, sess, data["answer_id"]))
-            if ev.status_code != 200:
-                data["evaluation_status"] = "PENDING"
-            else:
-                data["evaluation_status"] = "EVALUATED"
+            answer_id = data["answer_id"]
+            data["evaluation_status"] = "PENDING"
+
+            def _eval_bg() -> None:
+                try:
+                    svc = LiveInterviewService(ctx)
+                    with ctx.db.session() as s:
+                        sess = s.get(InterviewSession, session_id)
+                        if sess is not None:
+                            svc.evaluate_answer(s, sess, answer_id)
+                except Exception as exc:
+                    import logging
+                    logging.getLogger("vtab.live").warning("Background answer evaluation failed for %s: %s", answer_id, exc)
+
+            background_tasks.add_task(_eval_bg)
         # candidates never receive scores
         return JSONResponse({k: data.get(k) for k in ("status", "answer_id", "question_id", "submitted_at",
                                                       "evaluation_status")})

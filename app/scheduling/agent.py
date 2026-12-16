@@ -58,9 +58,9 @@ def start_scheduling(ctx: AppContext, s: Session, app: Application, *, round_key
                      reason: str = "", kind: str = "INITIAL") -> SchedulingRequest | None:
     """Entry conditions (spec 8): shortlisted, job active, interviewer assigned, round configured,
     candidate contact verified, no active request for the round."""
-    from app.agents.communication import is_application_onboarded
-    if is_application_onboarded(app):
-        log.info("Scheduling not started: application %s is already onboarded", app.id)
+    from app.agents.communication import is_application_post_interview
+    if is_application_post_interview(app):
+        log.info("Scheduling not started: application %s is already past interview stage", app.id)
         return None
     allowed_app = {AppState.SHORTLISTED_AWAITING_SCHEDULING, AppState.SCHEDULING_ON_HOLD, AppState.INTERVIEW_SCHEDULED,
                    AppState.SCHEDULING_IN_PROGRESS}
@@ -158,6 +158,10 @@ def route_inbound(ctx: AppContext, s: Session, em: EmailMessage, atts) -> bool:
             return False
     if AppState(target.state) == AppState.SHORTLISTED_AWAITING_SCHEDULING and not core.active_request(s, target.id):
         return False  # scheduling not started yet; Phase 1 reply handling applies
+    from app.agents.communication import is_application_post_interview
+    if is_application_post_interview(target):
+        log.info("Scheduling inbound ignored for post-interview application %s", target.id)
+        return False
     em.application_id = target.id
     em.candidate_id = target.candidate_id
     em.intent = "INTERVIEW_SCHEDULING_REPLY"
@@ -1341,6 +1345,10 @@ def _due_reminders(ctx, s) -> None:
             continue
         app = s.get(Application, rem.application_id)
         req = s.get(SchedulingRequest, rem.scheduling_request_id) if rem.scheduling_request_id else None
+        from app.agents.communication import is_application_post_interview
+        if app is None or is_application_post_interview(app):
+            rem.status = "SKIPPED"
+            continue
         with log_context(application_id=app.id):
             if rem.recipient_type in ("ADMIN", "ADMIN_ESCALATE"):
                 aar = s.get(AdminAvailabilityRequest, rem.target_id)

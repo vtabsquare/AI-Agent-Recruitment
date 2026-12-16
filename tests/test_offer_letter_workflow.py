@@ -211,3 +211,39 @@ def test_offer_letter_reject_terminates_onboarding_and_notifies_recruiter(h):
     assert r_del.status_code == 303
     with h.ctx.db.session() as s:
         assert s.get(Application, app.id) is None
+
+
+def test_no_scheduling_emails_sent_after_offer_letter_release(h):
+    from app.agents.communication import enqueue_email
+    from app.scheduling.agent import start_scheduling
+
+    c = _auth_client(h)
+    app = _advance_to_verified_docs(h, c)
+
+    with h.ctx.db.session() as s:
+        db_app = s.get(Application, app.id)
+        assert start_scheduling(h.ctx, s, db_app, reason="post-offer-test") is None
+        for tpl in (
+            "sched_candidate_offer",
+            "sched_candidate_message",
+            "sched_candidate_reminder",
+            "sched_admin_notice",
+            "sched_admin_reminder",
+            "sched_interview_reminder_live",
+        ):
+            rcpt = db_app.reply_to_addr if "candidate" in tpl or "interview" in tpl else h.ctx.settings.approver_allowlist[0]
+            cat = "CANDIDATE_SCHEDULING" if "candidate" in tpl or "interview" in tpl else "SCHEDULING_ADMIN"
+            assert enqueue_email(
+                s, h.ctx, template_key=tpl, to_addr=rcpt,
+                variables={
+                    "candidate_name": "Priya", "job_title": "Data Analyst", "round_name": "R1",
+                    "when": "Tomorrow", "timezone": "IST", "meet_url": "https://meet.example/1",
+                    "interview_ref": "IVW-1", "who": "candidate", "when_short": "Tomorrow",
+                    "display_tz": "IST", "options": "1", "expires_at": "Tomorrow", "offer_ref": "OFR-1",
+                    "message": "Update", "heading": "Notice", "body": "Update",
+                    "reminder_no": "1", "request_ref": "SRQ-1", "escalation_target": "admin",
+                },
+                idempotency_key=f"post-offer-guard:{tpl}:{app.id}",
+                category=cat,
+                application=db_app,
+            ) is None

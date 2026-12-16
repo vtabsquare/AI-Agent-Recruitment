@@ -60,7 +60,17 @@
       const headers = Object.assign({ "X-Interview-Token": cfg.token }, opts.headers || {});
       let body = opts.body;
       if (body && !(body instanceof Blob) && typeof body !== "string") { body = JSON.stringify(body); headers["Content-Type"] = "application/json"; }
-      const r = await fetch(`/api/interviews/${encodeURIComponent(cfg.sid)}/live${path}`, { method: opts.method || "GET", headers, body });
+      const ctrl = new AbortController();
+      const tmo = setTimeout(() => ctrl.abort(), opts.timeoutMs || 25000);
+      let r;
+      try {
+        r = await fetch(`/api/interviews/${encodeURIComponent(cfg.sid)}/live${path}`, { method: opts.method || "GET", headers, body, signal: ctrl.signal });
+      } catch (e) {
+        if (e && e.name === "AbortError") throw new Error("Request timed out. Please try again.");
+        throw e;
+      } finally {
+        clearTimeout(tmo);
+      }
       let data = {};
       try { data = await r.json(); } catch (e) {}
       if (!r.ok) { const err = new Error(data.detail || `Request failed (${r.status})`); err.status = r.status; throw err; }
