@@ -493,6 +493,18 @@
   }
   async function rehydrate() { try { state = await L.api("/state"); L.clockInit(state); render(); } catch (e) {} }
 
+  // Fallback real-time sync: if SSE ANSWER_EVALUATED is delayed/dropped by proxy, poll /state every 2s while any answer is "scoring…"
+  let _syncBusy = false;
+  setInterval(async () => {
+    if (_syncBusy || document.hidden) return;
+    const hasPendingEval = (state.questions || []).some(
+      (x) => x.answer && (x.answer.score_out_of_10 === null || x.answer.score_out_of_10 === undefined)
+    );
+    if (!hasPendingEval) return;
+    _syncBusy = true;
+    try { await rehydrate(); } finally { _syncBusy = false; }
+  }, 2000);
+
   // ------------------------------------------------------------- boot
   window.name = "vtab-screen1-" + {{ session_id|tojson }};
   if (state.active_question) currentQid = state.active_question.question_id;
