@@ -257,6 +257,26 @@ _POST_INTERVIEW_STATUSES = frozenset({
 })
 
 
+_CANDIDATE_ONLY_TEMPLATES = frozenset({
+    "acknowledgement", "shortlist", "not_proceeding", "candidate_rejected",
+    "candidate_selected", "candidate_policy_offer", "candidate_doc_verification",
+    "candidate_doc_correction", "candidate_offer_letter", "candidate_officially_onboarded",
+    "candidate_onboarding_initiated", "candidate_onboarding_status",
+    "sched_candidate_offer", "sched_candidate_confirmation", "sched_candidate_confirmation_live",
+    "sched_candidate_message", "sched_candidate_reminder",
+    "sched_interview_reminder", "sched_interview_reminder_live", "phase3_interview_invitation",
+})
+
+_RECRUITER_ONLY_TEMPLATES = frozenset({
+    "sched_admin_availability", "sched_admin_confirm", "sched_admin_candidate_selected",
+    "sched_admin_notice", "sched_admin_reminder",
+    "sched_interviewer_confirmation", "sched_interviewer_confirmation_live",
+    "consolidated_evaluation", "p4_evaluation_admin", "phase3_admin_report",
+    "recruiter_docs_submitted", "recruiter_policy_notice", "recruiter_offer_notice",
+    "recruiter_status_notification", "approval_request", "p4_incident_alert", "operator_alert",
+})
+
+
 def is_application_onboarded(app: Application | None) -> bool:
     if app is None:
         return False
@@ -315,6 +335,17 @@ def enqueue_email(
         raise ValueError(f"approval email recipient {to_addr} is not in APPROVER_ALLOWLIST")
     if category == "EVALUATION" and (to_addr not in st.evaluation_admins or to_addr not in st.approver_allowlist):
         raise ValueError(f"evaluation email recipient {to_addr} is not an authorized evaluation admin")
+    recruiter_addrs = {
+        a.strip().lower()
+        for a in (st.mailbox, *st.approver_allowlist, *st.scheduling_admins, *st.evaluation_admins)
+        if a and a.strip()
+    }
+    if template_key in _CANDIDATE_ONLY_TEMPLATES and to_addr in recruiter_addrs:
+        log.warning("Blocked candidate email '%s' from being sent to recruiter address %s", template_key, to_addr)
+        return None
+    if template_key in _RECRUITER_ONLY_TEMPLATES and application is not None and to_addr == (application.reply_to_addr or "").strip().lower() and to_addr not in recruiter_addrs:
+        log.warning("Blocked recruiter email '%s' from being sent to candidate address %s", template_key, to_addr)
+        return None
     if category == "INCIDENT" and to_addr not in st.recovery_recipients:
         raise ValueError(f"incident alert recipient {to_addr} is not a configured recovery alert recipient")
     if category == "SCHEDULING_ADMIN" and to_addr not in st.scheduling_admins:
