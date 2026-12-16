@@ -247,3 +247,51 @@ def test_no_scheduling_emails_sent_after_offer_letter_release(h):
                 category=cat,
                 application=db_app,
             ) is None
+
+
+def test_role_based_email_routing_isolates_candidates_and_recruiters(h):
+    from app.agents.communication import enqueue_email
+
+    c = _auth_client(h)
+    app_a = _advance_to_verified_docs(h, c)
+    recruiter_addr = h.ctx.settings.approver_allowlist[0]
+
+    # Second candidate with a distinct email
+    h.apply(
+        sender="meera.k@example.org",
+        sender_name="Meera Krishnan",
+        subject="Application - Data Analyst",
+        body="Applying for Data Analyst.",
+        resume_text="Meera Krishnan\nEmail: meera.k@example.org\nSkills: SQL, Python\nExperience: 3 years",
+    )
+    h.run()
+    with h.ctx.db.session() as s:
+        db_a = s.get(Application, app_a.id)
+        db_b = s.query(Application).filter(Application.reply_to_addr == "meera.k@example.org").one()
+
+        # Candidate-only template MUST NOT be delivered to recruiter or to another candidate
+        with pytest.raises(ValueError):
+            enqueue_email(
+                s, h.ctx, template_key="candidate_selected", to_addr=recruiter_addr,
+                variables={"candidate_name": "Priya", "job_title": "Data Analyst", "application_ref": db_a.id,
+                           "hr_contact_email": recruiter_addr},
+                idempotency_key=f"cross-cand-rec:{db_a.id}", category="CANDIDATE_ONBOARDING", application=db_a,
+            )
+        with pytest.raises(ValueError):
+            enqueue_email(
+                s, h.ctx, template_key="candidate_selected", to_addr="meera.k@example.org",
+                variables={"candidate_name": "Priya", "job_title": "Data Analyst", "application_ref": db_a.id,
+                           "hr_contact_email": recruiter_addr},
+                idempotency_key=f"cross-cand-b:{db_a.id}", category="CANDIDATE_ONBOARDING", application=db_a,
+            )
+
+        # Recruiter-only template MUST NOT be delivered to candidate A or B
+        assert enqueue_email(
+            s, h.ctx, template_key="recruiter_offer_notice", to_addr=db_a.reply_to_addr,
+            variables={"candidate_name": "Priya", "candidate_email": db_a.reply_to_addr, "job_title": "Data Analyst",
+                       "application_ref": db_a.id, "offer_id": "OFR-1", "offer_status": "Offer Rejected",
+                       "notice_title": "Rejected", "notice_body": "Rejected", "updated_at": "now",
+                       "dashboard_url": "http://localhost/dashboard"},
+            idempotency_key=f"cross-rec-cand:{db_a.id}", category="ADMIN_NOTIFICATION", application=db_a,
+        ) is None
+        assert db_b.reply_to_addr == "meera.k@example.org"

@@ -216,7 +216,8 @@ def handle_inbound(ctx: AppContext, s: Session, task: AgentTask) -> None:
     atts = s.scalars(select(EmailAttachment).where(EmailAttachment.email_message_id == em.id)).all()
     linked = _linked_application(s, em)
     known = s.scalar(select(Candidate).where(Candidate.email == em.from_addr))
-    is_forwarder = em.from_addr in ctx.settings.forwarder_allowlist
+    from app.agents.communication import trusted_recruiter_addresses
+    is_forwarder = (em.from_addr in ctx.settings.forwarder_allowlist) or (em.from_addr in trusted_recruiter_addresses(ctx))
 
     # Phase 2: scheduling replies (admin availability, candidate slot answers, scheduling commands) are
     # handled by the Scheduling Agent before Phase 1 intent classification.
@@ -313,7 +314,8 @@ def _touch_conversation(s: Session, app: Application, em: EmailMessage, note: st
 
 # =============================================================================== new application
 def intake_new_application(ctx: AppContext, s: Session, em: EmailMessage, linked, atts) -> None:
-    forwarded = em.from_addr in ctx.settings.forwarder_allowlist
+    from app.agents.communication import trusted_recruiter_addresses
+    forwarded = (em.from_addr in ctx.settings.forwarder_allowlist) or (em.from_addr in trusted_recruiter_addresses(ctx))
     candidate = None
     if not forwarded:
         candidate = s.scalar(select(Candidate).where(Candidate.email == em.from_addr))
