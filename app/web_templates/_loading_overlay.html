@@ -38,7 +38,7 @@
   var safetyTimer = null;
   var activeTokens = new Set();
   var nextTokenId = 1;
-  var SAFETY_TIMEOUT_MS = 30000;
+  var SAFETY_TIMEOUT_MS = 15000;
 
   function renderState(text) {
     if (activeTokens.size > 0) {
@@ -153,25 +153,6 @@
     acquire(inferMessage(form, e.submitter));
     // Disable after the browser has captured the form data, so the clicked button's name/value is still sent.
     setTimeout(function () { setBusy(form, true); }, 0);
-  });
-
-  // Page navigation loader for internal links.
-  document.addEventListener("click", function (e) {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    var link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
-    if (!link) return;
-    if (link.hasAttribute("data-no-loading") || link.hasAttribute("download")) return;
-    var target = (link.getAttribute("target") || "").toLowerCase();
-    if (target && target !== "_self") return;
-    var href = (link.getAttribute("href") || "").trim();
-    if (!href || href.charAt(0) === "#" || href.indexOf("javascript:") === 0 || href.indexOf("mailto:") === 0 || href.indexOf("tel:") === 0) return;
-    var text = (link.textContent || "").toLowerCase();
-    var msg = "Loading Page...";
-    if (href.indexOf("/dashboard") !== -1 || text.indexOf("dashboard") !== -1) msg = "Loading Dashboard...";
-    else if (href.indexOf("/scheduling") !== -1) msg = "Scheduling Interview...";
-    else if (href.indexOf("/interview") !== -1) msg = "Loading Interview...";
-    else if (href.indexOf("/documents") !== -1) msg = "Loading Documents...";
-    acquire(msg);
   });
 
   // Back/forward cache: never restore a page stuck behind the overlay with disabled buttons.
