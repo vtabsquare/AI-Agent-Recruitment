@@ -209,15 +209,56 @@ def _linked_application(s: Session, em: EmailMessage) -> Application | None:
     return None
 
 
+def _is_website_brevo_relay(sender: str) -> bool:
+    s = (sender or "").strip().lower()
+    return s.endswith(("@brevosend.com", "@brevo.com")) or ".brevosend.com" in s or ".brevo.com" in s
+
+
+def _extract_website_application_fields(em: EmailMessage) -> dict[str, str]:
+    """Parse candidate fields from website career application emails (e.g. sent via Brevo)."""
+    body = em.body_text or ""
+    if not (_is_website_brevo_relay(em.from_addr) or re.search(r"(?im)^\s*new career application\b", body)):
+        return {}
+    out: dict[str, str] = {}
+    m_email = re.search(
+        r"(?im)^\s*email\s*(?:[:\-]\s*|\s+)([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})\b",
+        body,
+    )
+    if m_email:
+        out["email"] = m_email.group(1).strip().lower()
+    m_name = re.search(r"(?im)^\s*candidate(?:\s+name)?\s*[:\-]\s*(.+)$", body)
+    if m_name:
+        val = m_name.group(1).strip()
+        if val and val.lower() not in ("not provided", "n/a", "-"):
+            out["name"] = val
+    m_role = re.search(r"(?im)^\s*(?:role|position|applied role)\s*[:\-]\s*(.+)$", body)
+    if m_role:
+        val = m_role.group(1).strip()
+        if val:
+            out["role"] = val
+    m_phone = re.search(r"(?im)^\s*phone\s*[:\-]\s*(.+)$", body)
+    if m_phone:
+        val = m_phone.group(1).strip()
+        if val and val.lower() not in ("not provided", "n/a", "-"):
+            out["phone"] = val
+    return out
+
+
 def handle_inbound(ctx: AppContext, s: Session, task: AgentTask) -> None:
     em = s.get(EmailMessage, task.payload["email_id"])
     if em is None or em.processing_status != "NEW":
         return
     atts = s.scalars(select(EmailAttachment).where(EmailAttachment.email_message_id == em.id)).all()
-    linked = _linked_application(s, em)
-    known = s.scalar(select(Candidate).where(Candidate.email == em.from_addr))
+    web_fields = _extract_website_application_fields(em)
     from app.agents.communication import trusted_recruiter_addresses
-    is_forwarder = (em.from_addr in ctx.settings.forwarder_allowlist) or (em.from_addr in trusted_recruiter_addresses(ctx))
+    recruiter_addrs = trusted_recruiter_addresses(ctx)
+    web_cand_email = web_fields.get("email", "")
+    if web_cand_email and (web_cand_email in recruiter_addrs or _is_website_brevo_relay(web_cand_email)):
+        web_cand_email = ""
+    linked = None if web_cand_email else _linked_application(s, em)
+    lookup_email = web_cand_email or em.from_addr
+    known = s.scalar(select(Candidate).where(Candidate.email == lookup_email))
+    is_forwarder = (em.from_addr in ctx.settings.forwarder_allowlist) or (em.from_addr in recruiter_addrs)
 
     # Phase 2: scheduling replies (admin availability, candidate slot answers, scheduling commands) are
     # handled by the Scheduling Agent before Phase 1 intent classification.
@@ -315,19 +356,40 @@ def _touch_conversation(s: Session, app: Application, em: EmailMessage, note: st
 # =============================================================================== new application
 def intake_new_application(ctx: AppContext, s: Session, em: EmailMessage, linked, atts) -> None:
     from app.agents.communication import trusted_recruiter_addresses
-    forwarded = (em.from_addr in ctx.settings.forwarder_allowlist) or (em.from_addr in trusted_recruiter_addresses(ctx))
+    recruiter_addrs = trusted_recruiter_addresses(ctx)
+    forwarded = (em.from_addr in ctx.settings.forwarder_allowlist) or (em.from_addr in recruiter_addrs)
+    web_fields = _extract_website_application_fields(em)
+    web_cand_email = web_fields.get("email", "")
+    if web_cand_email and (web_cand_email in recruiter_addrs or _is_website_brevo_relay(web_cand_email)):
+        web_cand_email = ""
+    cand_email = web_cand_email or ("" if forwarded else em.from_addr)
     candidate = None
-    if not forwarded:
-        candidate = s.scalar(select(Candidate).where(Candidate.email == em.from_addr))
+    if cand_email:
+        candidate = s.scalar(select(Candidate).where(Candidate.email == cand_email))
+        cand_name = safe_name(web_fields.get("name")) if web_fields.get("name") else (
+            safe_name(em.from_name) if (em.from_name and not web_cand_email) else None
+        )
         if candidate is None:
-            candidate = Candidate(id=new_id("CAN"), email=em.from_addr,
-                                  full_name=safe_name(em.from_name) if em.from_name else None,
-                                  name_source="EMAIL_HEADER")
+            candidate = Candidate(
+                id=new_id("CAN"),
+                email=cand_email,
+                full_name=cand_name,
+                phone=web_fields.get("phone"),
+                name_source="WEBSITE_FORM" if web_cand_email else "EMAIL_HEADER",
+            )
             s.add(candidate)
             s.flush()
             log.info("Candidate created %s", candidate.id)
+        else:
+            if cand_name and not candidate.full_name:
+                candidate.full_name = cand_name
+            if web_fields.get("phone") and not candidate.phone:
+                candidate.phone = web_fields["phone"]
         new_text, _ = split_reply(em.body_text)
-        early = match_job(s, [("subject", em.subject), ("body", new_text)])
+        signals = [("subject", em.subject), ("body", new_text)]
+        if web_fields.get("role"):
+            signals.insert(0, ("website_role", web_fields["role"]))
+        early = match_job(s, signals)
         if early.status == "MATCHED":
             existing = s.scalar(select(Application).where(
                 Application.candidate_id == candidate.id, Application.job_id == early.job.id,
@@ -342,8 +404,10 @@ def intake_new_application(ctx: AppContext, s: Session, em: EmailMessage, linked
                 handle_candidate_message(ctx, s, em, existing, atts)
                 return
     app = Application(
-        id=new_id("APP"), candidate_id=candidate.id if candidate else None, job_hint=em.subject[:500],
-        state=S.APPLICATION_RECEIVED.value, source="FORWARDED" if forwarded else "GMAIL",
+        id=new_id("APP"), candidate_id=candidate.id if candidate else None,
+        job_hint=(web_fields.get("role") or em.subject)[:500],
+        state=S.APPLICATION_RECEIVED.value,
+        source="WEBSITE_BREVO" if web_cand_email else ("FORWARDED" if forwarded else "GMAIL"),
         source_message_id=em.provider_message_id, thread_id=em.thread_id,
         reply_to_addr=candidate.email if candidate else "",
     )

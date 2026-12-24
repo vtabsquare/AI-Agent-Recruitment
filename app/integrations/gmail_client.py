@@ -221,8 +221,6 @@ class GmailProvider(MailProvider):
         prec = hdrs.get("precedence", "").strip().lower()
         if prec in ("bulk", "list", "junk") or hdrs.get("list-id"):
             return False
-        if _AUTOMATED_SENDER_RE.search(sender):
-            return False
 
         # Check attachment filenames from metadata without downloading attachment bytes
         filenames: list[str] = []
@@ -233,9 +231,15 @@ class GmailProvider(MailProvider):
             if fn:
                 filenames.append(fn.lower())
             stack.extend(part.get("parts") or [])
-        if any(fn.endswith(_DOC_EXT) for fn in filenames):
-            return True
+        has_doc = any(fn.endswith(_DOC_EXT) for fn in filenames)
         subj = hdrs.get("subject", "")
+        is_brevo_relay = sender.endswith(("@brevosend.com", "@brevo.com")) or ".brevosend.com" in sender or ".brevo.com" in sender
+        if is_brevo_relay and has_doc and _RECRUIT_SUBJ_RE.search(subj):
+            return True
+        if _AUTOMATED_SENDER_RE.search(sender):
+            return False
+        if has_doc:
+            return True
         if _RECRUIT_SUBJ_RE.search(subj):
             return True
         return False
