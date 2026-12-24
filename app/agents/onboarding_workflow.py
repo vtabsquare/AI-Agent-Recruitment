@@ -922,6 +922,12 @@ def _offer_summary(s: Session, app: Application, wf: dict[str, Any]) -> dict[str
     }
 
 
+def _officehub_sync_view(s: Session, app: Application) -> dict[str, Any] | None:
+    from app.integrations.officehub import sync_view
+
+    return sync_view(s, app)
+
+
 def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_completed: bool = False) -> dict[str, Any]:
     """Return synchronized 9-step state, documents, auto-populated form, and email history."""
     wf = get_workflow_state(app)
@@ -1039,6 +1045,7 @@ def onboarding_view(s: Session, ctx: AppContext, app: Application, *, interview_
         },
         "not_interested": wf.get("policy_status") == POLICY_DECLINED,
         "offer": _offer_summary(s, app, wf),
+        "officehub_sync": _officehub_sync_view(s, app),
         "doc_deadline": wf.get("doc_deadline") or "",
         "documents": doc_items,
         "form": default_onboarding_form(s, ctx, app),

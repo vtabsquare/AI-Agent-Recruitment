@@ -93,6 +93,10 @@ class Settings(BaseModel):
     test_recipient_allowlist: list[str] = Field(default_factory=list)
     require_sender_auth: bool = True
 
+    # --- OfficeAgent360 intern sync (accepted internship offers become interns there) ---
+    officehub_sync_url: str = ""      # e.g. https://officeagent360.vtabsquare.com (blank = sync off)
+    officehub_sync_secret: str = ""   # same value as ONBOARDING_SYNC_SECRET on the OfficeAgent360 server
+
     # --- Approvals ---
     approval_secret: str = ""
     approval_expiry_hours: int = 168
@@ -356,6 +360,8 @@ class Settings(BaseModel):
             operator_alert_email=(e("OPERATOR_ALERT_EMAIL") or "").strip().lower(),
             test_recipient_allowlist=_csv(e("TEST_RECIPIENT_ALLOWLIST")),
             require_sender_auth=_bool(e("REQUIRE_SENDER_AUTH"), mode != Mode.SIMULATION),
+            officehub_sync_url=(e("OFFICEHUB_SYNC_URL") or "").strip().rstrip("/"),
+            officehub_sync_secret=(e("OFFICEHUB_SYNC_SECRET") or "").strip(),
             approval_secret=e("APPROVAL_SECRET") or "",
             approval_expiry_hours=int(e("APPROVAL_EXPIRY_HOURS") or 168),
             approval_max_reissues=int(e("APPROVAL_MAX_REISSUES") or 1),
@@ -521,6 +527,8 @@ class Settings(BaseModel):
                 errors.append("APPROVAL_SECRET must be set to a random string of at least 32 characters.")
         if not self.approver_allowlist:
             errors.append("APPROVER_ALLOWLIST must contain at least one authorized reviewer email.")
+        if self.officehub_sync_url and len(self.officehub_sync_secret) < 32:
+            errors.append("OFFICEHUB_SYNC_SECRET must be at least 32 characters when OFFICEHUB_SYNC_URL is set.")
         if "@" not in self.recruitment_mailbox:
             errors.append("RECRUITMENT_MAILBOX must be the Gmail address the agent monitors.")
         if self.storage_backend not in {"local", "supabase"}:

@@ -838,6 +838,38 @@
                   {% endif %}
                 </div>
               {% endif %}
+              {% set ohs = detail.onboarding.officehub_sync %}
+              {% if ohs %}
+                <div style="background:{{ '#f0fdf4' if ohs.status == 'SYNCED' else ('#fef2f2' if ohs.status in ('FAILED', 'NOT_CONFIGURED') else '#eff6ff') }}; border:1px solid {{ '#86efac' if ohs.status == 'SYNCED' else ('#fecaca' if ohs.status in ('FAILED', 'NOT_CONFIGURED') else '#bfdbfe') }}; border-radius:8px; padding:10px 14px; margin-top:10px; font-size:0.86rem;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div>
+                      <strong>OfficeAgent360 intern:</strong>
+                      {% if ohs.status == 'SYNCED' %}
+                        <span class="badge badge-ok">Added</span>
+                        <span class="muted">{{ ohs.intern_id }} &middot; Employee {{ ohs.employee_id }} &middot; {{ ohs.synced_at }}</span>
+                        {% if ohs.office_email_pending %}<div class="muted" style="margin-top:4px;">Next in OfficeAgent360: set their office email in Employees (their sign-in is created then).</div>{% endif %}
+                        {% if ohs.salaries_to_enter %}<div class="muted" style="margin-top:2px;">Salary to enter there: {{ ohs.salaries_to_enter | join(', ') }} (the offer had no amount).</div>{% endif %}
+                      {% elif ohs.status in ('QUEUED', 'RETRYING') %}
+                        <span class="badge badge-warn">{{ 'Sending' if ohs.status == 'QUEUED' else 'Retrying' }}</span>
+                        {% if ohs.error %}<span class="muted">Last try: {{ ohs.error }}</span>{% endif %}
+                      {% elif ohs.status == 'NOT_CONFIGURED' %}
+                        <span class="badge badge-bad">Not sent</span>
+                        <span class="muted">The OfficeAgent360 sync isn't set up on this server (OFFICEHUB_SYNC_URL / OFFICEHUB_SYNC_SECRET).</span>
+                      {% elif ohs.status == 'SKIPPED' %}
+                        <span class="badge">Not needed</span> <span class="muted">{{ ohs.error }}</span>
+                      {% else %}
+                        <span class="badge badge-bad">Failed</span>
+                        <span class="muted">{{ ohs.error }}</span>
+                      {% endif %}
+                    </div>
+                    {% if ohs.can_retry %}
+                      <form method="post" action="/dashboard/{{ detail.app.id }}/officehub-sync/retry" style="margin:0;">
+                        <button type="submit" class="btn btn-sm" style="background:#0b2e6b; color:#fff;">Retry</button>
+                      </form>
+                    {% endif %}
+                  </div>
+                </div>
+              {% endif %}
               <!-- Step 4-6: Document Verification -->
               <div style="background:#fff; border:1px solid var(--border); border-radius:8px; padding:12px; margin-top:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">

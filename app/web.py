@@ -3782,6 +3782,26 @@ def create_app(
             background_tasks.add_task(_dispatch_best_effort, ctx, outbox_id)
         return _action_done(app_id, "Offer Letter re-sent to the candidate's registered email.")
 
+    @app.post("/dashboard/{app_id}/officehub-sync/retry")
+    def dashboard_retry_officehub_sync(request: Request, app_id: str):
+        """Queue the OfficeAgent360 intern sync again (after it failed, or once the sync has been set up)."""
+        from app.integrations.officehub import retry as retry_officehub_sync
+        err: str | None = None
+        with ctx.db.session() as s:
+            app_obj = s.get(Application, app_id)
+            if not app_obj:
+                err = "Application not found."
+            else:
+                try:
+                    task = retry_officehub_sync(ctx, s, app_obj)
+                    if task is None:
+                        err = "Nothing to retry: already added, not an internship, or the sync isn't set up."
+                except ValueError as e:
+                    err = str(e)
+        if err:
+            return _action_failed(request, app_id, err)
+        return _action_done(app_id, "Sending the intern to OfficeAgent360 again.")
+
     @app.post("/dashboard/{app_id}/onboarding/policy")
     def dashboard_record_policy_decision(request: Request, app_id: str, background_tasks: BackgroundTasks,
                                          decision: str = Form(...)):

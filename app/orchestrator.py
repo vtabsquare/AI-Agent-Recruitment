@@ -15,6 +15,7 @@ from app.agents import evaluation, followup, recovery  # Phase 4 (import registe
 from app.agents.communication import dispatch_outbox, operator_alert, recover_stale_sending
 from app.scheduling import agent as scheduling
 from app.agents.job_agent import sync_jobs
+from app.integrations import officehub
 from app.context import AppContext
 from app.db.models import AgentTask, Application, ApprovalRequest, CandidateDocument, EmailAttachment, utcnow
 from app.db.session import run_migrations
@@ -41,14 +42,19 @@ HANDLERS: dict[str, Callable[[AppContext, Session, AgentTask], None]] = {
     "EVALUATE_INTERVIEW": evaluation.handle_evaluate,
     "GENERATE_EVALUATION_PDF": evaluation.handle_generate_pdf,
     "SEND_ONBOARDING_INVITATION": followup.handle_send_invitation,
+    # Accepted internship offer -> intern in OfficeAgent360
+    officehub.TASK_TYPE: officehub.handle_sync_intern,
 }
-PHASE4_TASKS = {"EVALUATE_INTERVIEW", "GENERATE_EVALUATION_PDF", "SEND_ONBOARDING_INVITATION"}
+# Post-interview tasks: when they fail for good the application is NOT moved to PROCESSING_FAILED
+# (the candidate's own progress is unaffected); the Recovery Agent raises the incident instead.
+PHASE4_TASKS = {"EVALUATE_INTERVIEW", "GENERATE_EVALUATION_PDF", "SEND_ONBOARDING_INVITATION", officehub.TASK_TYPE}
 AGENT_OF = {
     "PROCESS_INBOUND_EMAIL": "intake", "PROCESS_DOCUMENTS": "document_agent", "EXTRACT_PROFILE": "document_agent",
     "MATCH_JOB": "job_agent", "SCREEN_APPLICATION": "screening_agent", "REQUEST_APPROVAL": "approval_agent",
     "START_SCHEDULING": "scheduling_agent", "BOOK_INTERVIEW": "scheduling_agent", "CANCEL_INTERVIEW": "scheduling_agent",
     "EVALUATE_INTERVIEW": "evaluation_agent", "GENERATE_EVALUATION_PDF": "evaluation_agent",
     "SEND_ONBOARDING_INVITATION": "followup_agent",
+    officehub.TASK_TYPE: "officehub_sync",
 }
 
 

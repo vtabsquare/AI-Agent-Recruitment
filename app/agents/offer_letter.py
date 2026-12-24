@@ -763,6 +763,11 @@ def apply_offer_decision(
         )
         audit(s, "offer_letter", "OFFER_ACCEPTED", application_id=app.id, detail={"offer_id": offer.id})
 
+        # Internships: add them to OfficeAgent360's intern section (queued in this same transaction, so an
+        # accepted offer always gets its sync task; the task itself retries if OfficeAgent360 is down).
+        from app.integrations.officehub import queue_intern_sync
+        queue_intern_sync(ctx, s, app, offer)
+
         # Automatically trigger official onboarding confirmation email & Onboarded status
         form = default_onboarding_form(s, ctx, app)
         saved_details = dict(offer.details_json or {})
